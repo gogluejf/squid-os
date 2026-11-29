@@ -54,7 +54,7 @@ When continuing a session (via `--session` or autoload), these flags are rejecte
 | `Memory.Namespace` | `D → A → C` | `E` (flag rejected) |
 | `Memory.Path` | derived from namespace | `E` (flag rejected, path re-derived from E's namespace) |
 | `Memory.Instructions` | `A → C` | `E` (flag rejected) |
-| `Autosave.Enabled` | `S → A → C` | TUI: `E → S → C` · Run: `E → C` |
+| `Autosave.Enabled` | `C(no-save) → A → D(true)` | TUI: `E → C` · Run: `E → C` |
 | `Autosave.Name` | `C → timestamp` | `E → C` |
 | `Limits.MaxSteps` | `A → C` | `E → C` |
 | `Limits.MaxTools` | `A → C` | `E → C` |
@@ -63,6 +63,22 @@ When continuing a session (via `--session` or autoload), these flags are rejecte
 | `Limits.MaxTime` | `A → C` | `E → C` |
 | `DebugEnabled` | `S` | TUI: `E → S` · Run: `E` |
 | `ContextCompaction` | `S` | `S` |
+
+## Persist semantics
+
+`meta.persist` is set at session start from `Autosave.Enabled`. It can only
+change from `false` → `true` (via TUI manual save), never back.
+
+| Source | Effect on `meta.persist` |
+|---|---|
+| `--no-save` (new session) | `false` |
+| Agent `save.enabled: false` | `false` |
+| Default | `true` |
+| `--session` (existing) | uses `chat.json` value, cannot override |
+| TUI manual save | `false` → `true` (irreversible) |
+
+On exit: if `meta.persist == false`, the session dir (including media/ and
+agents/) is deleted.
 
 ## Application mode
 

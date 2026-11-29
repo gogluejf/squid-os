@@ -14,7 +14,6 @@ type keyMap struct {
 	Load          key.Binding
 	Model         key.Binding
 	NewSession    key.Binding
-	Incognito     key.Binding
 	Thinking      key.Binding
 	Skill         key.Binding
 	Quit          key.Binding
@@ -80,10 +79,6 @@ var keys = keyMap{
 	NewSession: key.NewBinding(
 		key.WithKeys("ctrl+n"),
 		key.WithHelp("ctrl+n", "new session / clear"),
-	),
-	Incognito: key.NewBinding(
-		key.WithKeys("alt+i"),
-		key.WithHelp("alt+i", "toggle incognito"),
 	),
 	Thinking: key.NewBinding(
 		key.WithKeys("alt+t"),

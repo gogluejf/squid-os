@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -33,13 +32,6 @@ type Session struct {
 	// Workspace manages session-local media files. May be nil for sessions
 	// that haven't initialized attachment support yet.
 	Workspace media.Workspace
-	// tempWorkspaceDir holds the path to the temporary workspace directory
-	// for unsaved sessions. After the first explicit save, this is cleared.
-	tempWorkspaceDir string
-	// isIncognito indicates whether this session is running in incognito mode.
-	// Incognito sessions use isolated temporary workspaces that are removed
-	// on normal exit and never become visible as saved sessions.
-	isIncognito bool
 	// capsCache / capsCacheKey cache ModelCapabilities per (provider, model).
 	capsCache    goai_provider.ModelCapabilities
 	capsCacheKey string
@@ -220,15 +212,6 @@ func (s *Session) repairInterruptedTools() (int, bool) {
 
 // Save persists the session in its canonical directory.
 func (s *Session) Save() error {
-	if s.tempWorkspaceDir != "" && s.Workspace != nil {
-		result, err := media.MigrateTempWorkspace(context.Background(), s.Workspace, s.SessionDir)
-		if err != nil {
-			return fmt.Errorf("migrate temp workspace: %w", err)
-		}
-		s.Workspace = result.Workspace
-		s.tempWorkspaceDir = ""
-	}
-
 	s.RefreshTokenTally()
 	return config.SaveSessionDoc(s.SessionDir, s.Doc, s.Doc.TokenTally)
 }
@@ -670,14 +653,8 @@ func NewUserMessage(id, text string) config.Message {
 
 // --- Attachment Methods ---
 
-// sessionExists checks whether the session's chat.json has been persisted.
-func (s *Session) sessionExists() bool {
-	_, err := os.Stat(filepath.Join(s.SessionDir, "chat.json"))
-	return err == nil
-}
-
-// InitWorkspace initializes the session's media workspace based on its
-// incognito state and persistence status.
+// InitWorkspace initializes the session's media workspace.
+// Always uses a persistent workspace backed by the session directory.
 func (s *Session) InitWorkspace() {
 	if s.Workspace != nil {
 		return
@@ -690,31 +667,6 @@ func (s *Session) InitWorkspace() {
 		s.Doc.Attachments = make([]media.Attachment, 0)
 	}
 
-	// Incognito sessions always use a temp workspace.
-	if s.isIncognito {
-		tempDir, err := os.MkdirTemp(s.Paths.TempFolder, "squid-incognito-*")
-		if err != nil {
-			return
-		}
-		s.Workspace = media.NewTempWorkspace(tempDir)
-		s.tempWorkspaceDir = tempDir
-		return
-	}
-
-	// Unsaved session: temp workspace. Persisted sessions get a persistent workspace.
-	if !s.sessionExists() {
-		tempDir, err := os.MkdirTemp(s.Paths.TempFolder, "squid-session-*")
-		if err != nil {
-			// Fallback to persistent workspace if temp creation fails.
-			s.Workspace = media.NewPersistentWorkspace(s.SessionDir)
-			return
-		}
-		s.Workspace = media.NewTempWorkspace(tempDir)
-		s.tempWorkspaceDir = tempDir
-		return
-	}
-
-	// Saved session: persistent workspace.
 	s.Workspace = media.NewPersistentWorkspace(s.SessionDir)
 }
 
@@ -806,27 +758,9 @@ func (s *Session) HasAttachments() bool {
 	return len(s.Doc.Attachments) > 0
 }
 
-// SetIncognito toggles incognito mode for this session.
-func (s *Session) SetIncognito(v bool) {
-	s.isIncognito = v
-	if v && s.Workspace != nil {
-		// Switch to incognito temp workspace.
-		tempDir, err := os.MkdirTemp(s.Paths.TempFolder, "squid-incognito-*")
-		if err == nil {
-			s.Workspace = media.NewTempWorkspace(tempDir)
-			s.tempWorkspaceDir = tempDir
-		}
-	}
-}
 
-// CleanupWorkspace removes temporary workspace directories for incognito
-// or unsaved sessions.
-func (s *Session) CleanupWorkspace() error {
-	if s.tempWorkspaceDir != "" {
-		return os.RemoveAll(s.tempWorkspaceDir)
-	}
-	return nil
-}
+
+
 
 // resolveFileReferences scans message text for @file/path patterns and
 // @file:<url> patterns, ingests them through the workspace, and replaces

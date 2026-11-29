@@ -186,12 +186,11 @@ func TestResolveAutosaveNamePrecedence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			on := true
-			resolved, err := Resolve(Inputs{
+						resolved, err := Resolve(Inputs{
 				Settings:    config.Settings{Provider: "p", Model: "m"},
 				Paths:       config.Paths{MemoryDir: "/memory"},
 				SessionName: test.sessionName,
-				CLI:         Overrides{Autosave: &on, AutosaveName: test.explicit},
+				CLI:         Overrides{AutosaveName: test.explicit},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -208,11 +207,10 @@ func TestResolveAutosaveNamePrecedence(t *testing.T) {
 }
 
 func TestResolveRejectsTraversalAutosaveName(t *testing.T) {
-	on := true
-	_, err := Resolve(Inputs{
+		_, err := Resolve(Inputs{
 		Settings: config.Settings{Provider: "p", Model: "m"},
 		Paths:    config.Paths{MemoryDir: t.TempDir()},
-		CLI:      Overrides{Autosave: &on, AutosaveName: "../escape"},
+		CLI:      Overrides{AutosaveName: "../escape"},
 	})
 	if err == nil {
 		t.Fatal("expected traversal autosave name to be rejected")

@@ -70,7 +70,6 @@ type Model struct {
 
 	// Misc
 	notification ui.Notification
-	incognito    bool
 
 	// Queued input (design: queued-input). Single admission entry point for
 	// keyboard and (later) socket transports; owns durable receipts.
@@ -198,11 +197,9 @@ func New(options StartupOptions) (Model, error) {
 		historyIdx:    -1,
 		allCommands:   buildCommandPickerItems(),
 		historySearch: ui.NewHistorySearchOverlay(nil),
-		incognito:     false,
 		notification:  notification,
-		submissions:   newModelSubmissionCoordinator(paths, sess, &incognitoFlag{m: nil}),
+		submissions:   newModelSubmissionCoordinator(paths, sess),
 	}
-	m.submissions.flag.m = &m
 	// The voice coordinator is built lazily in WireVoiceSpeaking, once the
 	// tea program exists (the speaking hook needs it). Until then the
 	// narrator is inert: every Narrator method no-ops on a nil coord.
@@ -244,7 +241,7 @@ func (m *Model) fireUserLangDetect(text string) {
 	// Voice off → nothing will ever speak, so detecting the user's language
 	// is pure waste: skip it. The last known value stays intact; flipping
 	// /voice on re-detects from the next message.
-	if !m.incognito {
+	if m.settings.Voice.VoiceEnabled() {
 		log.LogVoice("submission", "voice_enabled=%t text=%q", m.settings.Voice.VoiceEnabled(), text)
 	}
 	if !m.settings.Voice.VoiceEnabled() || m.langStore == nil || m.narrator == nil || m.narrator.coord == nil || m.voiceWiring == nil || m.voiceWiring.langPush == nil {
@@ -315,19 +312,10 @@ func voiceCoordinatorWithSpeaker(vcfg config.Voice, p *tea.Program, sp *voice.Sp
 	return c
 }
 
-// incognitoFlag adapts the model's live incognito flag to the coordinator's
-// lazy probe (the coordinator is built before the Model value exists).
-type incognitoFlag struct {
-	m *Model
-}
-
-func (f *incognitoFlag) get() bool { return f.m != nil && f.m.incognito }
-
 // newModelSubmissionCoordinator creates queue storage; admission receives the
 // current session from the UI loop rather than retaining a Model pointer.
-func newModelSubmissionCoordinator(paths config.Paths, sess *UISession, flag *incognitoFlag) *SubmissionCoordinator {
-	c := NewSubmissionCoordinator(paths.Root, flag.get)
-	c.flag = flag
+func newModelSubmissionCoordinator(paths config.Paths, sess *UISession) *SubmissionCoordinator {
+	c := NewSubmissionCoordinator(paths.Root)
 	if sess != nil && sess.Session != nil {
 		id := sess.Doc.Identity.ID
 		if id != "" {
@@ -349,9 +337,7 @@ func (m *Model) quitCmd() tea.Msg {
 	// Voice: shutdown kills any in-flight speech group (process groups die
 	// with us, but cancel gives a clean kill + state teardown).
 	m.CloseVoice()
-	if m.session != nil {
-		_ = m.session.CleanupWorkspace()
-	}
+
 	m.closeSubmissions()
 	return tea.Quit()
 }

@@ -30,7 +30,7 @@ func newQueueTestModel(t *testing.T) Model {
 		height:   24,
 		session:  sess,
 	}
-	m.submissions = NewMemSubmissionCoordinator(func() bool { return false })
+	m.submissions = NewSubmissionCoordinator(t.TempDir())
 	t.Cleanup(m.submissions.Close)
 	// Voice wiring state (finding #1): allocated here so every test model has
 	// the shared pointer; fireUserLangDetect/WireVoiceSpeaking rely on it.
@@ -301,8 +301,7 @@ func TestDiskCoordinatorWiredAtStartup(t *testing.T) {
 	root := t.TempDir()
 	paths := config.Paths{Root: root}
 	sess := NewRootUISession(config.SessionConfig{}, paths, runtimeconfig.Catalog{})
-	flag := &incognitoFlag{}
-	c := newModelSubmissionCoordinator(paths, sess, flag)
+	c := newModelSubmissionCoordinator(paths, sess)
 	defer c.Close()
 
 	id := sess.Doc.Identity.ID

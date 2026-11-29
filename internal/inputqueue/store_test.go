@@ -165,37 +165,6 @@ func TestStoreDirSyncFailureIsNotAccepted(t *testing.T) {
 	}
 }
 
-func TestMemStoreMatchesDiskSemantics(t *testing.T) {
-	m := NewMemStore()
-	if err := m.Admit(newEntry(sessA, sessA, "same", BoundaryStep, 0)); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Admit(newEntry(sessA, sessA, "same", BoundaryStep, 0)); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("dup err = %v", err)
-	}
-	if err := m.Admit(newEntry(sessA, sessA, "nope", BoundaryStep, 1)); err == nil || !strings.Contains(err.Error(), CodeIDConflict) {
-		t.Fatalf("conflict err = %v", err)
-	}
-	got, err := m.Load(sessA)
-	if err != nil || len(got) != 1 {
-		t.Fatalf("load: %v %v", got, err)
-	}
-	if err := m.UpdateState(sessA, func(entries []*Entry) {
-		entries[0].State = StateDiscarded
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = m.Load(sessA)
-	if got[0].State != StateDiscarded {
-		t.Fatalf("state = %q", got[0].State)
-	}
-	if err := m.Remove(sessA); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ = m.Load(sessA); got != nil {
-		t.Fatalf("after remove: %+v", got)
-	}
-}
 
 func TestCrashWindows(t *testing.T) {
 	// Simulate the three crash windows of the injection transaction and prove

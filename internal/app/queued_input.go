@@ -137,7 +137,7 @@ func (m *Model) drainBoundary(boundary inputqueue.Boundary) int {
 	// the persisted history (design §4). The queue journal update below is the
 	// explicit minimal queue checkpoint that runs even when chat autosave is
 	// off (documented behavior, design §4).
-	if m.session.Doc.Config.Autosave.Enabled && !m.incognito {
+	if m.session.Doc.Config.Autosave.Enabled {
 		_ = m.persistAutoSave()
 	}
 	m.submissions.MarkDrained(id, msgIDsByRequest)

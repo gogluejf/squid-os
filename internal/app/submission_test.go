@@ -20,7 +20,7 @@ func subReq(id, session, text string, b inputqueue.Boundary) inputqueue.Admissio
 // sessA and which is not incognito.
 func newTestCoordinator(t *testing.T) *SubmissionCoordinator {
 	t.Helper()
-	c := NewSubmissionCoordinator(filepath.Join(t.TempDir(), "state"), func() bool { return false })
+	c := NewSubmissionCoordinator(filepath.Join(t.TempDir(), "state"))
 	if err := c.LoadSession(subSessA); err != nil {
 		t.Fatal(err)
 	}
@@ -112,16 +112,6 @@ func TestWrongSessionRejectedNotRedirected(t *testing.T) {
 	}
 }
 
-func TestIncognitoReportsMemoryDurability(t *testing.T) {
-	c := NewMemSubmissionCoordinator(func() bool { return true })
-	res := c.AdmitSubmission(subReq("00000000-0000-0000-0000-000000000001", subSessA, "voice", inputqueue.BoundaryStep), subSessA)
-	if !res.OK {
-		t.Fatal(res)
-	}
-	if res.Receipt.Durability != inputqueue.DurabilityMemory {
-		t.Fatalf("durability = %q, want memory", res.Receipt.Durability)
-	}
-}
 
 func TestValidationRejections(t *testing.T) {
 	c := newTestCoordinator(t)
@@ -169,7 +159,7 @@ func TestDiscardFlushesPending(t *testing.T) {
 func TestCrashRecoveryReconcilesPreparedAgainstCheckpoint(t *testing.T) {
 	root := t.TempDir()
 	mk := func() *SubmissionCoordinator {
-		c := NewSubmissionCoordinator(root, func() bool { return false })
+		c := NewSubmissionCoordinator(root)
 		if err := c.LoadSession(subSessA); err != nil {
 			t.Fatal(err)
 		}

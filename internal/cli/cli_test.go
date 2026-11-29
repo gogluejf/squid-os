@@ -82,7 +82,7 @@ func TestSessionAllowsSaveName(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if got.Autosave == nil || !*got.Autosave || got.AutosaveName != "new" {
+	if got.AutosaveName != "new" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -120,11 +120,11 @@ func TestRunRejectsSessionWithChildLineageFlags(t *testing.T) {
 func TestTUIOverrides(t *testing.T) {
 	var got *TUIOptions
 	cmd := testRoot(t, &got, nil, nil)
-	cmd.SetArgs([]string{"tui", "--save", "--thinking", "--max-agent-depth", "0"})
+	cmd.SetArgs([]string{"tui", "--no-save", "--thinking", "--max-agent-depth", "0"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if got.Autosave == nil || !*got.Autosave || got.Thinking == nil || !*got.Thinking || !got.Limits.MaxAgentDepthSet {
+	if !got.noSave || got.Thinking == nil || !*got.Thinking || !got.Limits.MaxAgentDepthSet {
 		t.Fatalf("%+v", got)
 	}
 }

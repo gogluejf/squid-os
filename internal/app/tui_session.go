@@ -5,9 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"squid-os/internal/chat"
 	"squid-os/internal/config"
-	"squid-os/internal/log"
 	runtimeconfig "squid-os/internal/runtime"
 	"squid-os/internal/ui"
 	"squid-os/internal/ui/component"
@@ -33,10 +31,6 @@ func (m *Model) loadUISession(doc config.SessionDoc, name string) bool {
 
 // openSaveSessionPrompt opens a prompt so the user can confirm or edit the session name.
 func (m Model) openSaveSessionPrompt() (Model, tea.Cmd) {
-	if m.incognito {
-		(&m).setNotification(ui.NotificationInfo, "incognito is on, session won't be saved")
-		return m, nil
-	}
 	name := m.settings.LastSessionName
 	if name == "" {
 		name = time.Now().Format("2006-01-02_15-04")
@@ -92,43 +86,6 @@ func (m Model) clearSession() (Model, tea.Cmd) {
 	} else {
 		(&m).setNotification(ui.NotificationInfo, "new session started  ·  ctrl+s to save")
 	}
-	return m, m.setChatMode()
-}
-
-// toggleIncognito switches incognito mode on/off.
-// On: keep current session alive, stop saving/history/debug.
-// Off: reload session from disk if it was saved (discarding incognito changes).
-func (m Model) toggleIncognito() (Model, tea.Cmd) {
-	// v1: identity-changing action — blocked while queued input is pending.
-	if (m).guardIdentityChange("incognito toggle") {
-		return m, nil
-	}
-	m.incognito = !m.incognito
-	if m.incognito {
-		m.settings.LastSessionName = ""
-		_ = config.SaveSettings(m.paths, m.settings)
-		m.session.SetIncognito(true)
-		(&m).setNotification(ui.NotificationInfo, "incognito is on")
-	} else {
-		// Clean up the incognito workspace before switching back.
-		_ = m.session.CleanupWorkspace()
-
-		// Resume from this session's canonical location, whether root or child.
-		if doc, err := config.LoadSessionDoc(m.session.SessionDir); err == nil {
-			loaded, loadErr := chat.LoadSession(doc, m.session.SessionDir, m.paths, m.session.Catalog)
-			if loadErr != nil {
-				m.setNotification(ui.NotificationError, loadErr.Error())
-				return m, m.setChatMode()
-			}
-			m.session = &UISession{Session: loaded}
-			if m.session.Doc.Identity.Depth == 0 {
-				m.settings.LastSessionName = m.session.Info.Name
-				_ = config.SaveSettings(m.paths, m.settings)
-			}
-		}
-		(&m).setNotification(ui.NotificationInfo, "incognito is off")
-	}
-	log.SetEnabled(m.settings.DebugEnabled && !m.incognito)
 	return m, m.setChatMode()
 }
 

@@ -3,8 +3,8 @@
 // Submission is the single admission entry point for queued user input. Both
 // keyboard (task 1.3) and socket (task 2.x) call AdmitSubmission; it validates
 // session identity, serializes admission through the inputqueue domain, writes
-// a durable receipt (disk or memory-only for incognito), and returns a
-// structured result. It owns no UI state and never mutates chat.Session.
+// a durable receipt, and returns a structured result. It owns no UI state and
+// never mutates chat.Session.
 //
 // Persistence runs in a serialized worker goroutine owned by this coordinator
 // (design §3): disk I/O must not occupy the Bubble Tea loop. AdmitSubmission
@@ -60,42 +60,21 @@ type SubmissionCoordinator struct {
 	store  inputqueue.Journal
 	dur    inputqueue.Durability
 	queues map[string]*inputqueue.Queue // sessionID → queue
-	// (incognito is probed lazily via c.flag when set, else the constructor closure)
-
 	ops    chan admissionOp // serialized persistence queue (worker-owned)
 	closed chan struct{}    // closed when the coordinator is retired (Close)
 	wg     sync.WaitGroup
 
-	closeOnce sync.Once      // Close is idempotent; guards double close(c.ops)
-	flag      *incognitoFlag // live incognito probe, backfilled by app.New
-
+	closeOnce sync.Once // Close is idempotent; guards double close(c.ops)
 }
 
 // NewSubmissionCoordinator builds a coordinator rooted at the configured state
 // area. Admission receives the current session identity from its caller. A single
 // background worker drains the ops queue so journal I/O never runs on the
 // caller's goroutine. Call Close when the coordinator is retired.
-func NewSubmissionCoordinator(stateRoot string, incognito func() bool) *SubmissionCoordinator {
+func NewSubmissionCoordinator(stateRoot string) *SubmissionCoordinator {
 	c := &SubmissionCoordinator{
 		store:  inputqueue.NewStore(filepath.Join(stateRoot, "input-queue")),
 		dur:    inputqueue.DurabilityDisk,
-		queues: make(map[string]*inputqueue.Queue),
-
-		ops:    make(chan admissionOp, 256),
-		closed: make(chan struct{}),
-	}
-	c.wg.Add(1)
-	go c.workerLoop()
-	return c
-}
-
-// NewMemSubmissionCoordinator builds a memory-only coordinator (incognito
-// default, tests). Nothing is written to disk; the same worker model applies
-// so behavior matches the disk path.
-func NewMemSubmissionCoordinator(incognito func() bool) *SubmissionCoordinator {
-	c := &SubmissionCoordinator{
-		store:  inputqueue.NewMemStore(),
-		dur:    inputqueue.DurabilityMemory,
 		queues: make(map[string]*inputqueue.Queue),
 
 		ops:    make(chan admissionOp, 256),
@@ -171,9 +150,6 @@ func (c *SubmissionCoordinator) Durability() inputqueue.Durability {
 
 // durabilityLocked returns the effective durability. Caller holds c.mu.
 func (c *SubmissionCoordinator) durabilityLocked() inputqueue.Durability {
-	if c.flag != nil && c.flag.get() {
-		return inputqueue.DurabilityMemory
-	}
 	return c.dur
 }
 
@@ -359,7 +335,6 @@ func (c *SubmissionCoordinator) ReconcileInjected(sessionID string, injectedMsgI
 //   - same request ID + different payload → id_conflict rejection;
 //   - identical text with different IDs → two distinct messages;
 //   - acceptance is reported only after the durable journal write succeeds;
-//   - incognito sessions report durability "memory" and write nothing to disk.
 //
 // The journal write itself runs on the coordinator's serialized worker
 // goroutine (design §3); this method enqueues the operation and blocks on a

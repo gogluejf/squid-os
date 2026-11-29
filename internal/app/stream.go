@@ -104,10 +104,9 @@ func (m Model) sendMessage() (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	if !m.incognito {
-		config.AddHistoryEntry(&m.history, text, m.settings.MaxHistory)
-		_ = config.SaveHistory(m.paths, m.history)
-	}
+	config.AddHistoryEntry(&m.history, text, m.settings.MaxHistory)
+	_ = config.SaveHistory(m.paths, m.history)
+
 	m.historyIdx = -1
 	m.draft = ""
 

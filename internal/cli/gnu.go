@@ -69,8 +69,7 @@ func executeGNU(o *GNUOptions) error {
 			return err
 		}
 	}
-	save := false
-	resolved, err := runtimeconfig.Resolve(runtimeconfig.Inputs{Settings: cfg.settings, Paths: cfg.paths, Target: runtimeconfig.TargetAutonomous, CLI: runtimeconfig.Overrides{Model: o.Model, WorkingDir: workingDir, Autosave: &save}})
+	resolved, err := runtimeconfig.Resolve(runtimeconfig.Inputs{Settings: cfg.settings, Paths: cfg.paths, Target: runtimeconfig.TargetAutonomous, CLI: runtimeconfig.Overrides{Model: o.Model, WorkingDir: workingDir}})
 	if err != nil {
 		return err
 	}

@@ -20,10 +20,11 @@ type RunOptions struct {
 	AgentName, SessionName, Prompt, Mode, Model, WorkingDir, AgentSystem string
 	ActiveSkill, AutosaveName, AuthMode                                  string
 	MemoryNamespace, MemoryInstructions                                  string
-	Thinking, Autosave                                                   *bool
+	Thinking                                                              *bool
 	ToolNames, SkillNames, CallableAgentNames                            []string
 	Limits                                                               LimitOptions
-	thinking, save                                                       bool
+	thinking                                                              bool
+	noSave                                                                bool
 	// Child session lineage flags (internal: set by agent delegation only)
 	ChildSessionID, ParentSessionID, RootSessionID, ParentToolCallID string
 	SessionDepth                                                     int
@@ -59,7 +60,7 @@ func (runCmd) Flags(f *pflag.FlagSet) *RunOptions {
 	f.StringSliceVar(&o.SkillNames, "skills", nil, "available skills")
 	f.StringVar(&o.ActiveSkill, "skill", "", "active skill")
 	f.StringSliceVar(&o.CallableAgentNames, "agents", nil, "callable agents")
-	f.BoolVar(&o.save, "save", false, "autosave run session")
+	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on exit)")
 	f.StringVar(&o.AutosaveName, "save-name", "", "autosaved session name")
 	f.StringVar(&o.AuthMode, "auth-mode", "", "non-interactive authorization mode")
 	f.StringVar(&o.MemoryNamespace, "memory-namespace", "", "memory namespace")
@@ -95,12 +96,10 @@ func (runCmd) Prepare(cmd *cobra.Command, o *RunOptions, args []string) error {
 	if cmd.Flags().Changed("thinking") {
 		o.Thinking = &o.thinking
 	}
-	if cmd.Flags().Changed("save") {
-		o.Autosave = &o.save
+	if cmd.Flags().Changed("no-save") && cmd.Flags().Changed("session") {
+		return fmt.Errorf("--no-save cannot be used with --session")
 	}
 	if o.AutosaveName != "" {
-		o.save = true
-		o.Autosave = &o.save
 	}
 	o.Limits.MaxAgentDepthSet = cmd.Flags().Changed("max-agent-depth")
 	if err := validateRunAuthMode(o.AuthMode); err != nil {
@@ -207,7 +206,7 @@ func (runCmd) Completions() []Completion {
 		{Flag: "session", Provider: flagSessions}, {Flag: "skill", Provider: flagSkills}, {Flag: "skills", Provider: flagSkills},
 		{Flag: "agent", Provider: flagAgents}, {Flag: "agents", Provider: flagAgents}, {Flag: "tools", Provider: flagTools},
 		{Flag: "model", Provider: flagModels}, {Flag: "thinking", Values: []string{"true", "false"}},
-		{Flag: "save", Values: []string{"true", "false"}}, {Flag: "mode", Values: []string{"final_message", "stream", "silent", "structured"}},
+		{Flag: "no-save", Values: []string{"true", "false"}}, {Flag: "mode", Values: []string{"final_message", "stream", "silent", "structured"}},
 		{Flag: "memory-namespace", Values: []string{"workspace", "global", "agent"}}, {Flag: "auth-mode", Values: []string{"auto", "end-on-write", "end-on-all"}},
 	}
 }
@@ -270,7 +269,7 @@ func executeRun(o *RunOptions) error {
 		Settings: cfg.settings, Paths: cfg.paths, AgentName: o.AgentName, ExistingSession: existing, SessionName: o.SessionName, Target: runtimeconfig.TargetAutonomous,
 		CLI: runtimeconfig.Overrides{AgentName: o.AgentName, Model: o.Model, Thinking: o.Thinking, WorkingDir: o.WorkingDir, AgentSystem: o.AgentSystem,
 			ToolNames: o.ToolNames, SkillNames: o.SkillNames, ActiveSkill: o.ActiveSkill, CallableAgentNames: o.CallableAgentNames,
-			Autosave: o.Autosave, AutosaveName: o.AutosaveName, AuthMode: authMode, MemoryNamespace: o.MemoryNamespace, MemoryInstructions: o.MemoryInstructions,
+			NoSave: o.noSave, AutosaveName: o.AutosaveName, AuthMode: authMode, MemoryNamespace: o.MemoryNamespace, MemoryInstructions: o.MemoryInstructions,
 			MaxSteps: o.Limits.MaxSteps, MaxTools: o.Limits.MaxTools, MaxTime: o.Limits.MaxTime, MaxToolResultTokens: o.Limits.MaxToolResultTokens,
 			MaxAgentDepth: o.Limits.MaxAgentDepth, MaxAgentDepthSet: o.Limits.MaxAgentDepthSet},
 	})

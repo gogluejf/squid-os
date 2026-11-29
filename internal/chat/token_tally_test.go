@@ -759,7 +759,7 @@ func TestTokenTallyCompactionPreservesAttachmentTotals(t *testing.T) {
 	msg.InputTokens = CountTokensApproxString(msg.Text)
 	doc.Messages = append(doc.Messages, msg)
 
-	s := &Session{Doc: doc, Workspace: media.NewTempWorkspace(tmpDir)}
+	s := &Session{Doc: doc, Workspace: media.NewPersistentWorkspace(tmpDir)}
 
 	// TODO: Stubbed — attachment tokens are 1. Old expectation: 4000/4 = 1000
 	tally := s.CalculateTokenTally()

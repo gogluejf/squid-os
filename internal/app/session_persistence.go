@@ -16,7 +16,7 @@ import (
 // forks only when the current session file already exists; otherwise it is the
 // first save of the in-memory session.
 func (m Model) saveTo(destinationDir string) (Model, tea.Cmd) {
-	if destinationDir == "" || m.incognito {
+	if destinationDir == "" {
 		return m, nil
 	}
 
@@ -80,7 +80,7 @@ func (m Model) saveTo(destinationDir string) (Model, tea.Cmd) {
 // root-session write, registers it as the TUI's last session. Autonomous runs
 // do not use this helper and never update LastSessionName.
 func (m *Model) persistAutoSave() error {
-	if !m.session.Doc.Config.Autosave.Enabled || m.incognito {
+	if !m.session.Doc.Config.Autosave.Enabled {
 		return nil
 	}
 	if err := m.session.Save(); err != nil {
@@ -99,7 +99,7 @@ func (m *Model) persistAutoSave() error {
 // autoSave persists the current session in place after each assistant reply.
 // It never resolves a root name, so the same path works for root and child sessions.
 func (m Model) autoSave() (Model, tea.Cmd) {
-	if !m.session.Doc.Config.Autosave.Enabled || m.incognito {
+	if !m.session.Doc.Config.Autosave.Enabled {
 		return m, nil
 	}
 	if !m.session.HasUserMessage() {

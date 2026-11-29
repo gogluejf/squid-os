@@ -12,7 +12,7 @@ func TestCleanupStaleRemovesOldIncognitoDirs(t *testing.T) {
 	root := t.TempDir()
 
 	// Create a stale incognito dir
-	staleDir := filepath.Join(root, IncognitoPrefix+"abc12345-ef01")
+	staleDir := filepath.Join(root, SessionPrefix+"abc12345-ef01")
 	if err := os.MkdirAll(staleDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestCleanupStaleRemovesOldIncognitoDirs(t *testing.T) {
 	}
 
 	// Create a fresh incognito dir (should NOT be removed)
-	freshDir := filepath.Join(root, IncognitoPrefix+"xyz98765-ab12")
+	freshDir := filepath.Join(root, SessionPrefix+"xyz98765-ab12")
 	if err := os.MkdirAll(freshDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestCleanupStaleRespectsMaxEntries(t *testing.T) {
 
 	// Create 5 stale incognito dirs
 	for i := 0; i < 5; i++ {
-		dir := filepath.Join(root, IncognitoPrefix+"test"+string(rune('0'+i)))
+		dir := filepath.Join(root, SessionPrefix+"test"+string(rune('0'+i)))
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func TestCleanupStaleRespectsMaxEntries(t *testing.T) {
 	}
 	remaining := 0
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), IncognitoPrefix) {
+		if e.IsDir() && strings.HasPrefix(e.Name(), SessionPrefix) {
 			remaining++
 		}
 	}
@@ -159,26 +159,6 @@ func TestCleanupStaleValidatesInputs(t *testing.T) {
 	}
 }
 
-func TestIncognitoWorkspaceDir(t *testing.T) {
-	root := t.TempDir()
-	dir, err := IncognitoWorkspaceDir(root)
-	if err != nil {
-		t.Fatalf("IncognitoWorkspaceDir: %v", err)
-	}
-	if !strings.HasPrefix(dir, root) {
-		t.Errorf("dir %q should be under root %q", dir, root)
-	}
-	if !strings.Contains(dir, IncognitoPrefix) {
-		t.Errorf("dir %q should contain %q", dir, IncognitoPrefix)
-	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !info.IsDir() {
-		t.Error("created dir should be a directory")
-	}
-}
 
 func TestRemoveWorkspace(t *testing.T) {
 	// Empty dir should be no-op
@@ -205,36 +185,4 @@ func TestRemoveWorkspace(t *testing.T) {
 	}
 }
 
-func TestIsSquidTempDir(t *testing.T) {
-	tests := []struct {
-		name string
-		want bool
-	}{
-		{IncognitoPrefix + "abc", true},
-		{SessionPrefix + "abc", true},
-		{"random", false},
-		{"squid-other-abc", false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		if got := IsSquidTempDir(tt.name); got != tt.want {
-			t.Errorf("IsSquidTempDir(%q) = %v, want %v", tt.name, got, tt.want)
-		}
-	}
-}
 
-func TestIsIncognitoDir(t *testing.T) {
-	tests := []struct {
-		name string
-		want bool
-	}{
-		{IncognitoPrefix + "abc", true},
-		{SessionPrefix + "abc", false},
-		{"random", false},
-	}
-	for _, tt := range tests {
-		if got := IsIncognitoDir(tt.name); got != tt.want {
-			t.Errorf("IsIncognitoDir(%q) = %v, want %v", tt.name, got, tt.want)
-		}
-	}
-}

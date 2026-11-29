@@ -104,7 +104,6 @@ func RenderHelp(width, height int) string {
 		keyRow("ctrl+c", "Clear input"),
 		keyRow("ctrl+x", "Destroy last message pair"),
 		keyRow("ctrl+z", "Undo last destroy"),
-		keyRow("alt+i", "Toggle incognito mode"),
 		keyRow("ctrl+r", "Reverse search history"),
 		keyRow("shift+↑/↓", "Scroll chat (3 lines)"),
 		keyRow("pgup/pgdn", "Scroll chat (full page)"),

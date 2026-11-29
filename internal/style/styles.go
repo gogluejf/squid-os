@@ -16,7 +16,6 @@ type Palette struct {
 	BgUser      string // user message bg
 	BgFooter    string // footer / top header bg
 	BgCode      string // code block bg
-	BgIncognito string // incognito mode bg
 	BgSelected  string // picker/command selected row bg
 
 	// Foreground / Text
@@ -57,7 +56,6 @@ var P = Palette{
 	BgUser:      "236",
 	BgFooter:    "235",
 	BgCode:      "234",
-	BgIncognito: "54",
 	BgSelected:  "237",
 
 	TextPrimary:        "252",
@@ -207,18 +205,6 @@ var (
 	// Status line bg — wraps the full row so styled segments don't punch holes
 	StatusLineStyle = lipgloss.NewStyle().
 			Background(lipgloss.Color(P.BgApp))
-
-	// Incognito indicator
-	IncognitoStyle = lipgloss.NewStyle().
-			Background(lipgloss.Color(P.BgIncognito)).
-			Foreground(lipgloss.Color(P.TextPrimary)).
-			Bold(true)
-
-	IncognitoHeaderStyle = lipgloss.NewStyle().
-				Background(lipgloss.Color(P.BgIncognito)).
-				Foreground(lipgloss.Color(P.TextPrimary)).
-				Bold(true).
-				Padding(0, 1)
 
 	// Generic status indicators — used on tool boxes for success/error/pending badges
 	CheckSuccess = lipgloss.NewStyle().

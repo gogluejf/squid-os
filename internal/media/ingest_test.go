@@ -503,7 +503,7 @@ func TestIngestSourceValidate(t *testing.T) {
 
 func TestIngestService_File(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{
 		MaxFiles: 10,
@@ -557,7 +557,7 @@ func TestIngestService_File(t *testing.T) {
 
 func TestIngestService_Deduplication(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{
 		MaxFiles: 10,
@@ -603,7 +603,7 @@ func TestIngestService_Deduplication(t *testing.T) {
 
 func TestIngestService_Stream(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{
 		MaxFiles: 10,
@@ -633,7 +633,7 @@ func TestIngestService_Stream(t *testing.T) {
 
 func TestIngestService_Clipboard(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{
 		MaxFiles: 10,
@@ -660,7 +660,7 @@ func TestIngestService_Clipboard(t *testing.T) {
 
 func TestIngestService_DirectoryRejected(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{MaxFiles: 10, MaxSizeBytes: 1024 * 1024}
 	svc := NewIngestService(w, limits, func() []Attachment { return nil }, func(Attachment) {})
@@ -681,7 +681,7 @@ func TestIngestService_DirectoryRejected(t *testing.T) {
 
 func TestIngestService_SizeLimit(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{
 		MaxFiles: 10,
@@ -705,7 +705,7 @@ func TestIngestService_SizeLimit(t *testing.T) {
 
 func TestIngestService_ContextCancellation(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{MaxFiles: 10, MaxSizeBytes: 1024 * 1024}
 	svc := NewIngestService(w, limits, func() []Attachment { return nil }, func(Attachment) {})
@@ -726,7 +726,7 @@ func TestIngestService_ContextCancellation(t *testing.T) {
 
 func TestIngestService_NoOrphanOnFailure(t *testing.T) {
 	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
+	w := NewPersistentWorkspace(tempDir)
 
 	limits := Limits{
 		MaxFiles: 10,

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -124,10 +123,11 @@ type SessionDoc struct {
 	FileState   map[string]FileStateEntry `json:"file_state,omitempty"`
 }
 
-// SessionMeta holds timestamp-only fields that change on save.
+// SessionMeta holds timestamps and persistence flag.
 type SessionMeta struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	Persist   bool   `json:"persist,omitempty"`
 }
 
 // SessionConfig is the single runtime configuration for a session.
@@ -340,6 +340,7 @@ func NewSessionDocWithIdentity(cfg SessionConfig, identity SessionIdentity) Sess
 		Meta: SessionMeta{
 			CreatedAt: now,
 			UpdatedAt: now,
+			Persist:   cfg.Autosave.Enabled,
 		},
 		Initial:  CloneSessionConfig(cfg),
 		Config:   cfg,
@@ -786,7 +787,7 @@ func ForkSessionTree(sourceDir string, destinationDir string) (SessionTreeForkRe
 		sourceSessionDir := filepath.Dir(filepath.Join(sourceDir, n.relPath))
 		destSessionDir := filepath.Dir(filepath.Join(tempDir, n.relPath))
 
-		if err := media.CopyWorkspace(context.Background(), sourceSessionDir, destSessionDir); err != nil {
+		if err := copyMediaDir(sourceSessionDir, destSessionDir); err != nil {
 			return SessionTreeForkResult{}, fmt.Errorf("copy media for %s: %w", n.relPath, err)
 		}
 	}
@@ -849,4 +850,41 @@ func collectChatJSONPaths(dir string) ([]string, error) {
 		return nil, err
 	}
 	return results, nil
+}
+
+// copyMediaDir copies the media/ subdirectory from srcDir to dstDir.
+func copyMediaDir(srcDir, dstDir string) error {
+	srcMedia := filepath.Join(srcDir, "media")
+	dstMedia := filepath.Join(dstDir, "media")
+
+	entries, err := os.ReadDir(srcMedia)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read source media dir %s: %w", srcMedia, err)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+
+	if err := os.MkdirAll(dstMedia, 0755); err != nil {
+		return fmt.Errorf("create destination media dir %s: %w", dstMedia, err)
+	}
+
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		srcPath := filepath.Join(srcMedia, e.Name())
+		dstPath := filepath.Join(dstMedia, e.Name())
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", srcPath, err)
+		}
+		if err := os.WriteFile(dstPath, data, 0644); err != nil {
+			return fmt.Errorf("write %s: %w", dstPath, err)
+		}
+	}
+	return nil
 }

@@ -18,11 +18,12 @@ import (
 type TUIOptions struct {
 	Prompt, SessionName, Model, WorkingDir, AgentName, AgentSystem, ActiveSkill, AutosaveName, AuthMode string
 	MemoryNamespace, MemoryInstructions                                                                 string
-	Thinking, Autosave                                                                                  *bool
+	Thinking                                                                                              *bool
 	InputInstance                                                                                       string
 	ToolNames, SkillNames, CallableAgentNames                                                           []string
 	Limits                                                                                              LimitOptions
-	thinking, save                                                                                      bool
+	thinking                                                                                              bool
+	noSave                                                                                                bool
 }
 
 type tuiCmd struct {
@@ -60,7 +61,7 @@ func (tuiCmd) Flags(f *pflag.FlagSet) *TUIOptions {
 	f.StringVar(&o.MemoryNamespace, "memory-namespace", "", "memory namespace")
 	f.StringVar(&o.MemoryInstructions, "memory-instructions", "", "memory instructions")
 	f.StringVar(&o.InputInstance, "input-instance", "", "local input gateway instance ID (socket identity)")
-	f.BoolVar(&o.save, "save", false, "autosave TUI session")
+	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on exit)")
 	f.StringVar(&o.AutosaveName, "save-name", "", "autosaved session name")
 	f.IntVar(&o.Limits.MaxSteps, "max-steps", 0, "maximum loop steps")
 	f.IntVar(&o.Limits.MaxTools, "max-tools", 0, "maximum tool executions")
@@ -80,12 +81,10 @@ func (tuiCmd) Prepare(cmd *cobra.Command, o *TUIOptions, args []string) error {
 	if cmd.Flags().Changed("thinking") {
 		o.Thinking = &o.thinking
 	}
-	if cmd.Flags().Changed("save") {
-		o.Autosave = &o.save
+	if cmd.Flags().Changed("no-save") && cmd.Flags().Changed("session") {
+		return fmt.Errorf("--no-save cannot be used with --session")
 	}
 	if o.AutosaveName != "" {
-		o.save = true
-		o.Autosave = &o.save
 	}
 	o.Limits.MaxAgentDepthSet = cmd.Flags().Changed("max-agent-depth")
 	if err := validateTUIAuthMode(o.AuthMode); err != nil {
@@ -105,7 +104,7 @@ func (tuiCmd) Completions() []Completion {
 		{Flag: "skills", Provider: flagSkills}, {Flag: "agent", Provider: flagAgents},
 		{Flag: "agents", Provider: flagAgents}, {Flag: "tools", Provider: flagTools},
 		{Flag: "model", Provider: flagModels}, {Flag: "thinking", Values: []string{"true", "false"}},
-		{Flag: "save", Values: []string{"true", "false"}},
+		{Flag: "no-save", Values: []string{"true", "false"}},
 		{Flag: "auth-mode", Values: []string{"auto", "ask-on-write", "ask-for-all"}},
 		{Flag: "memory-namespace", Values: []string{"workspace", "global", "agent"}},
 	}
@@ -173,7 +172,7 @@ func launchTUI(opts *TUIOptions) error {
 			AgentName: opts.AgentName, Model: opts.Model, Thinking: opts.Thinking,
 			WorkingDir: opts.WorkingDir, AgentSystem: opts.AgentSystem, ToolNames: opts.ToolNames,
 			SkillNames: opts.SkillNames, ActiveSkill: opts.ActiveSkill, CallableAgentNames: opts.CallableAgentNames,
-			Autosave: opts.Autosave, AutosaveName: opts.AutosaveName, AuthMode: authMode,
+			NoSave: opts.noSave, AutosaveName: opts.AutosaveName, AuthMode: authMode,
 			MemoryNamespace: opts.MemoryNamespace, MemoryInstructions: opts.MemoryInstructions,
 			MaxSteps: opts.Limits.MaxSteps, MaxTools: opts.Limits.MaxTools, MaxTime: opts.Limits.MaxTime,
 			MaxToolResultTokens: opts.Limits.MaxToolResultTokens, MaxAgentDepth: opts.Limits.MaxAgentDepth,

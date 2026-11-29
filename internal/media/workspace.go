@@ -2,7 +2,6 @@ package media
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -56,8 +55,6 @@ func KindForMIME(mime string) Kind {
 }
 
 // Workspace manages the physical location of a session's media files.
-// It abstracts over persistent (saved session) and temporary (unsaved/incognito)
-// storage so callers never need to know where media physically lives.
 //
 // The workspace is purely a storage-location concern. The attachment
 // collection (metadata) lives on the session (Doc.Attachments). Resolution
@@ -81,25 +78,6 @@ func NewPersistentWorkspace(sessionDir string) Workspace {
 }
 
 func (w *PersistentWorkspace) Dir() string {
-	return w.mediaDir
-}
-
-// TempWorkspace is a Workspace backed by a temporary directory.
-// Used for unsaved and incognito sessions. Files are not persisted until
-// the session is explicitly saved.
-type TempWorkspace struct {
-	mediaDir string
-}
-
-// NewTempWorkspace creates a workspace with files stored in tempDir/media/.
-// The directory is created if it doesn't exist.
-func NewTempWorkspace(tempDir string) Workspace {
-	mediaDir := filepath.Join(tempDir, "media")
-	_ = os.MkdirAll(mediaDir, 0755)
-	return &TempWorkspace{mediaDir: mediaDir}
-}
-
-func (w *TempWorkspace) Dir() string {
 	return w.mediaDir
 }
 

@@ -162,8 +162,6 @@ func (m Model) handleChatKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.refreshViewportAnchored(m.session.invalidateRenderAll)
 		return m, nil
 
-	case key.Matches(msg, keys.Incognito):
-		return m.toggleIncognito()
 
 	case key.Matches(msg, keys.HistorySearch):
 		return m.startHistorySearch()

@@ -25,7 +25,8 @@ type Overrides struct {
 	AgentName, Model, WorkingDir, AgentSystem, ActiveSkill string
 	AuthMode                                               config.AuthorizationMode
 	MemoryNamespace, MemoryInstructions, AutosaveName      string
-	Thinking, Autosave                                     *bool
+	Thinking                                              *bool
+	NoSave                                                bool
 	ToolNames, SkillNames, CallableAgentNames              []string
 	MaxSteps, MaxTools, MaxToolResultTokens, MaxAgentDepth int
 	MaxAgentDepthSet                                       bool
@@ -86,7 +87,7 @@ func Resolve(in Inputs) (Resolved, error) {
 			MaxToolResultTokens: in.Settings.MaxToolResultTokens,
 			MaxAgentDepth:       DefaultMaxAgentDepth,
 		},
-		Autosave:     config.SessionAutosave{Enabled: in.Settings.AutoSave},
+		Autosave:     config.SessionAutosave{Enabled: true},
 		DebugEnabled: in.Settings.DebugEnabled,
 		Tools:        availableToolNames(),
 		SkillPolicy:  allPolicy(),
@@ -98,7 +99,7 @@ func Resolve(in Inputs) (Resolved, error) {
 		existing.ContextCompaction = cfg.ContextCompaction
 		if in.Target == "" || in.Target == TargetInteractive {
 			existing.Inference = cfg.Inference
-			existing.Autosave.Enabled = cfg.Autosave.Enabled
+			existing.Autosave.Enabled = true
 			existing.AuthMode = cfg.AuthMode
 			existing.Limits.MaxToolResultTokens = cfg.Limits.MaxToolResultTokens
 			existing.DebugEnabled = cfg.DebugEnabled
@@ -178,8 +179,8 @@ func Resolve(in Inputs) (Resolved, error) {
 	if c.AuthMode != "" {
 		cfg.AuthMode = c.AuthMode
 	}
-	if c.Autosave != nil {
-		cfg.Autosave.Enabled = *c.Autosave
+	if c.NoSave {
+		cfg.Autosave.Enabled = false
 	}
 	if c.AutosaveName != "" {
 		cfg.Autosave.Name = c.AutosaveName

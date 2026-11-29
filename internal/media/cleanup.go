@@ -7,15 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 )
 
-const (
-	// IncognitoPrefix is the directory name prefix for incognito session workspaces.
-	IncognitoPrefix = "squid-incognito-"
-	// SessionPrefix is the directory name prefix for normal unsaved session workspaces.
-	SessionPrefix = "squid-session-"
-)
+// SessionPrefix is the directory name prefix for normal unsaved session workspaces.
+const SessionPrefix = "squid-session-"
 
 // CleanupPolicy configures bounded cleanup of stale temporary workspaces.
 type CleanupPolicy struct {
@@ -65,7 +60,7 @@ func CleanupStale(policy CleanupPolicy) error {
 		}
 
 		name := entry.Name()
-		if !strings.HasPrefix(name, IncognitoPrefix) && !strings.HasPrefix(name, SessionPrefix) {
+		if !strings.HasPrefix(name, SessionPrefix) {
 			continue
 		}
 
@@ -90,21 +85,6 @@ func CleanupStale(policy CleanupPolicy) error {
 	return nil
 }
 
-// IncognitoWorkspaceDir creates a new isolated temporary directory for an
-// incognito session workspace under the given root. The directory name uses
-// the IncognitoPrefix so it can be identified and cleaned up later.
-//
-// Returns the absolute path to the created directory.
-func IncognitoWorkspaceDir(root string) (string, error) {
-	id := uuid.New().String()[:8]
-	pattern := IncognitoPrefix + id + "-" + uuid.New().String()[:4]
-	dir, err := os.MkdirTemp(root, pattern)
-	if err != nil {
-		return "", fmt.Errorf("create incognito workspace: %w", err)
-	}
-	return dir, nil
-}
-
 // RemoveWorkspace removes the entire workspace directory.
 // It is a no-op if the directory no longer exists.
 func RemoveWorkspace(dir string) error {
@@ -117,10 +97,6 @@ func RemoveWorkspace(dir string) error {
 // IsSquidTempDir returns true if the directory name matches a known Squid
 // temporary workspace prefix.
 func IsSquidTempDir(name string) bool {
-	return strings.HasPrefix(name, IncognitoPrefix) || strings.HasPrefix(name, SessionPrefix)
+	return strings.HasPrefix(name, SessionPrefix)
 }
 
-// IsIncognitoDir returns true if the directory name matches the incognito prefix.
-func IsIncognitoDir(name string) bool {
-	return strings.HasPrefix(name, IncognitoPrefix)
-}

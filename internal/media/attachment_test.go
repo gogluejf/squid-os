@@ -3,8 +3,6 @@ package media
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -165,35 +163,7 @@ func TestPersistentWorkspaceDir(t *testing.T) {
 	}
 }
 
-func TestTempWorkspaceDir(t *testing.T) {
-	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
-	expected := filepath.Join(tempDir, "media")
-	if w.Dir() != expected {
-		t.Fatalf("Dir() = %q, want %q", w.Dir(), expected)
-	}
-	// Verify the media directory was created
-	if _, err := os.Stat(expected); os.IsNotExist(err) {
-		t.Fatal("TempWorkspace should create media directory")
-	}
-}
 
-func TestTempWorkspaceDoesNotWritePersistentSessions(t *testing.T) {
-	// TempWorkspace should use its own temp directory, not the sessions dir.
-	sessionsDir := t.TempDir()
-	tempDir := t.TempDir()
-	w := NewTempWorkspace(tempDir)
-
-	mediaDir := w.Dir()
-	if !filepath.HasPrefix(mediaDir, tempDir) {
-		t.Fatalf("TempWorkspace Dir should be under tempDir, got %q", mediaDir)
-	}
-	if filepath.HasPrefix(mediaDir, sessionsDir) {
-		t.Fatalf("TempWorkspace Dir should NOT be under sessions dir: %q", mediaDir)
-	}
-}
-
-// --- Path Safety Tests ---
 
 func TestIsTraversalSafe(t *testing.T) {
 	tests := []struct {

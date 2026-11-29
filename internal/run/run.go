@@ -23,9 +23,6 @@ type Result struct {
 }
 
 func checkpointSave(session *chat.Session) error {
-	if !session.Doc.Config.Autosave.Enabled {
-		return nil
-	}
 	return session.Save()
 }
 
@@ -137,9 +134,7 @@ func Execute(ctx context.Context, request Request) (Result, error) {
 	if resolveErr != nil {
 		return result, resolveErr
 	}
-	if cfg.Autosave.Enabled {
-		result.SavedSessionName = session.Info.Name
-	}
+	result.SavedSessionName = session.Info.Name
 	return result, nil
 }
 

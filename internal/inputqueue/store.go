@@ -244,82 +244,7 @@ func safeSessionName(id string) string {
 	return "unknown-" + id
 }
 
-// --- Memory-only store (incognito) ----------------------------------------
-
-// MemStore keeps queues and receipts in process memory only. Incognito
-// sessions use it; receipts report durability "memory" and nothing is ever
-// written to disk.
-type MemStore struct {
-	journals map[string]*journalDoc
-}
-
-// NewMemStore creates an empty memory-only store.
-func NewMemStore() *MemStore {
-	return &MemStore{journals: make(map[string]*journalDoc)}
-}
-
-// Admit records an entry in memory.
-func (m *MemStore) Admit(e *Entry) error {
-	doc, ok := m.journals[e.SessionID]
-	if !ok {
-		doc = &journalDoc{Version: journalVersion, SessionID: e.SessionID}
-		m.journals[e.SessionID] = doc
-	}
-	for _, existing := range doc.Entries {
-		if existing.RequestID == e.RequestID {
-			if payloadEqual(&existing, AdmissionRequest{
-				RequestID: e.RequestID,
-				SessionID: e.SessionID,
-				Text:      e.Text,
-				Boundary:  e.Boundary,
-			}) {
-				return ErrDuplicate
-			}
-			return fmt.Errorf("%s: request id %q already exists with a different payload", CodeIDConflict, e.RequestID)
-		}
-	}
-	doc.Entries = append(doc.Entries, *e)
-	if e.Sequence >= doc.NextSeq {
-		doc.NextSeq = e.Sequence + 1
-	}
-	return nil
-}
-
-// UpdateState mutates entry states in memory.
-func (m *MemStore) UpdateState(sessionID string, mutate func(entries []*Entry)) error {
-	doc := m.journals[sessionID]
-	if doc == nil {
-		return nil
-	}
-	entries := make([]*Entry, len(doc.Entries))
-	for i := range doc.Entries {
-		entries[i] = &doc.Entries[i]
-	}
-	mutate(entries)
-	for i := range entries {
-		doc.Entries[i] = *entries[i]
-	}
-	return nil
-}
-
-// Load returns the in-memory entries for a session.
-func (m *MemStore) Load(sessionID string) ([]Entry, error) {
-	doc := m.journals[sessionID]
-	if doc == nil {
-		return nil, nil
-	}
-	out := make([]Entry, len(doc.Entries))
-	copy(out, doc.Entries)
-	return out, nil
-}
-
-// Remove drops the in-memory journal.
-func (m *MemStore) Remove(sessionID string) error {
-	delete(m.journals, sessionID)
-	return nil
-}
-
-// Journal is the interface both Store and MemStore implement. Callers treat
+// Journal is the interface Store implements. Callers treat
 // admission as durable only when the underlying store is a disk Store;
 // receipts carry the Durability value chosen by the coordinator.
 type Journal interface {
@@ -330,7 +255,6 @@ type Journal interface {
 }
 
 var _ Journal = (*Store)(nil)
-var _ Journal = (*MemStore)(nil)
 
 // Now is the clock used for admission timestamps; tests may override it.
 var Now = time.Now

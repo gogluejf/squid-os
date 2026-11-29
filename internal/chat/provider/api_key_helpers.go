@@ -68,6 +68,11 @@ func listOpenAICompatModels(ctx context.Context, providerName, baseURL, apiKey s
 			ID            string `json:"id"`
 			ContextLength int    `json:"context_length,omitempty"`
 			MaxTokens     int    `json:"max_tokens,omitempty"`
+			// llama.cpp-style servers report the context window inside the
+			// per-model meta object instead.
+			Meta struct {
+				NCtx int `json:"n_ctx"`
+			} `json:"meta"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -88,6 +93,8 @@ func listOpenAICompatModels(ctx context.Context, providerName, baseURL, apiKey s
 			entry.ContextLength = m.ContextLength
 		case m.MaxTokens > 0:
 			entry.ContextLength = m.MaxTokens
+		case m.Meta.NCtx > 0:
+			entry.ContextLength = m.Meta.NCtx
 		}
 		models = append(models, entry)
 	}
@@ -120,6 +127,9 @@ func openAICompatModelDetails(ctx context.Context, providerName, baseURL, apiKey
 		ID            string `json:"id"`
 		ContextLength int    `json:"context_length,omitempty"`
 		MaxTokens     int    `json:"max_tokens,omitempty"`
+		Meta          struct {
+			NCtx int `json:"n_ctx"`
+		} `json:"meta"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return entry
@@ -132,6 +142,8 @@ func openAICompatModelDetails(ctx context.Context, providerName, baseURL, apiKey
 		entry.ContextLength = result.ContextLength
 	case result.MaxTokens > 0:
 		entry.ContextLength = result.MaxTokens
+	case result.Meta.NCtx > 0:
+		entry.ContextLength = result.Meta.NCtx
 	}
 	return entry
 }

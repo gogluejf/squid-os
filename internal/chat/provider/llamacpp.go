@@ -33,9 +33,16 @@ func (p *LlamaCppProvider) SupportedAuth() []config.AuthMethod {
 }
 func (p *LlamaCppProvider) StaticModels() []ModelEntry { return nil }
 func (p *LlamaCppProvider) DefaultBaseURL() string     { return "http://localhost:8080" }
-func (p *LlamaCppProvider) RequiresBaseURL() bool      { return false }
+func (p *LlamaCppProvider) RequiresBaseURL() bool      { return true }
 func (p *LlamaCppProvider) RequestProviderOptions(model string, thinking bool) map[string]any {
-	return nil
+	// llama.cpp's OpenAI-compatible server ignores a top-level thinking flag
+	// and defaults to thinking ON; the nested vLLM-style form is what actually
+	// toggles it. Always send it so thinking is off unless explicitly enabled.
+	return map[string]any{
+		"chat_template_kwargs": map[string]any{
+			"enable_thinking": thinking,
+		},
+	}
 }
 
 func (p *LlamaCppProvider) BuildGoAIModel(model string) (goai_provider.LanguageModel, bool, error) {

@@ -82,7 +82,7 @@ func TestSessionAllowsSaveName(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if got.AutosaveName != "new" {
+	if got.SaveName != "new" {
 		t.Fatalf("%+v", got)
 	}
 }

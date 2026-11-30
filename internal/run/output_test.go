@@ -26,7 +26,7 @@ func TestStreamEnvelope(t *testing.T) {
 	var out bytes.Buffer
 	saved := true
 	w := NewStreamWriter(&out)
-	if err := w.Write(StreamEnvelope{Event: "session_start", Saved: &saved, SessionName: "s"}); err != nil {
+	if err := w.Write(StreamEnvelope{Event: "session_start", Persist: &saved, SessionName: "s"}); err != nil {
 		t.Fatal(err)
 	}
 	var value map[string]any

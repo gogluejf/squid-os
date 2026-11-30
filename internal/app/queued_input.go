@@ -134,12 +134,8 @@ func (m *Model) drainBoundary(boundary inputqueue.Boundary) int {
 		msgIDsByRequest[e.RequestID] = []string{msgID}
 	}
 	// Checkpoint BEFORE marking injected so crash recovery reconciles against
-	// the persisted history (design §4). The queue journal update below is the
-	// explicit minimal queue checkpoint that runs even when chat autosave is
-	// off (documented behavior, design §4).
-	if m.session.Doc.Config.Autosave.Enabled {
-		_ = m.persistAutoSave()
-	}
+	// the persisted history (design §4).
+	_ = m.saveSession()
 	m.submissions.MarkDrained(id, msgIDsByRequest)
 	m.session.invalidateRenderAll()
 	return len(entries)

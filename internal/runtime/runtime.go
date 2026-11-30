@@ -24,7 +24,7 @@ const (
 type Overrides struct {
 	AgentName, Model, WorkingDir, AgentSystem, ActiveSkill string
 	AuthMode                                               config.AuthorizationMode
-	MemoryNamespace, MemoryInstructions, AutosaveName      string
+	MemoryNamespace, MemoryInstructions, SaveName      string
 	Thinking                                              *bool
 	NoSave                                                bool
 	ToolNames, SkillNames, CallableAgentNames              []string
@@ -87,7 +87,7 @@ func Resolve(in Inputs) (Resolved, error) {
 			MaxToolResultTokens: in.Settings.MaxToolResultTokens,
 			MaxAgentDepth:       DefaultMaxAgentDepth,
 		},
-		Autosave:     config.SessionAutosave{Enabled: true},
+		Persist:      true,
 		DebugEnabled: in.Settings.DebugEnabled,
 		Tools:        availableToolNames(),
 		SkillPolicy:  allPolicy(),
@@ -99,7 +99,7 @@ func Resolve(in Inputs) (Resolved, error) {
 		existing.ContextCompaction = cfg.ContextCompaction
 		if in.Target == "" || in.Target == TargetInteractive {
 			existing.Inference = cfg.Inference
-			existing.Autosave.Enabled = true
+			existing.Persist = true
 			existing.AuthMode = cfg.AuthMode
 			existing.Limits.MaxToolResultTokens = cfg.Limits.MaxToolResultTokens
 			existing.DebugEnabled = cfg.DebugEnabled
@@ -132,7 +132,7 @@ func Resolve(in Inputs) (Resolved, error) {
 			}
 			cfg.AuthMode = mode
 		}
-		cfg.Autosave = config.SessionAutosave{Enabled: definition.Save.Enabled}
+		cfg.Persist = definition.Save.Enabled
 		if definition.Thinking != nil {
 			cfg.Inference.Thinking.Enabled = *definition.Thinking
 		}
@@ -180,10 +180,10 @@ func Resolve(in Inputs) (Resolved, error) {
 		cfg.AuthMode = c.AuthMode
 	}
 	if c.NoSave {
-		cfg.Autosave.Enabled = false
+		cfg.Persist = false
 	}
-	if c.AutosaveName != "" {
-		cfg.Autosave.Name = c.AutosaveName
+	if c.SaveName != "" {
+		cfg.Name = c.SaveName
 	}
 	if c.MemoryNamespace != "" {
 		cfg.Memory.Namespace = c.MemoryNamespace
@@ -215,14 +215,14 @@ func Resolve(in Inputs) (Resolved, error) {
 	}
 
 	switch {
-	case c.AutosaveName != "":
-		cfg.Autosave.Name = c.AutosaveName
+	case c.SaveName != "":
+		cfg.Name = c.SaveName
 	case in.SessionName != "":
-		cfg.Autosave.Name = in.SessionName
-	case cfg.Autosave.Name == "":
-		cfg.Autosave.Name = time.Now().Format("2006-01-02_15-04-05")
+		cfg.Name = in.SessionName
+	case cfg.Name == "":
+		cfg.Name = time.Now().Format("2006-01-02_15-04-05")
 	}
-	if err := config.ValidateSessionName(cfg.Autosave.Name); err != nil {
+	if err := config.ValidateSessionName(cfg.Name); err != nil {
 		return Resolved{}, fmt.Errorf("invalid save name: %w", err)
 	}
 

@@ -194,13 +194,12 @@ func (m Model) handleStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
 		(&m).flushQueuesToDraft()
 		(&m).setNotification(ui.NotificationError, msg)
 
-		nm, autoSaveCmd := m.autoSave()
-		m = nm
+		_ = m.saveSession()
 		m.session.Stream.Reset()
 		m.session.UIStream.reset()
 		(&m).narrator.cancelNarration() // aborted message: kill narration group
 		(&m).setChatMode()
-		return m, autoSaveCmd
+		return m, nil
 
 	case chat.LoopToolCalls:
 		return (&m).resumeToolExecution()
@@ -224,8 +223,8 @@ func (m Model) handleStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
 			m.session.UIStream.reset()
 			(&m).narrator.cancelNarration() // aborted message: kill narration group
 			(&m).setChatMode()
-			nm, autoSaveCmd := m.autoSave()
-			return nm, autoSaveCmd
+			_ = m.saveSession()
+			return m, nil
 		}
 		// Terminal inference (success boundary, design §3 rule 2): the
 		// assistant message is already appended by ProcessStreamEvent.
@@ -252,8 +251,8 @@ func (m Model) handleStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
 		(&m).narrator.flushBuffer(context.Background())
 		(&m).narrator.endMessage(context.Background())
 		(&m).setChatMode()
-		nm, autoSaveCmd := m.autoSave()
-		return nm, autoSaveCmd
+		_ = m.saveSession()
+		return m, nil
 
 	case chat.LoopContinue:
 		// Notify user about media-related events (omissions, retries)
@@ -309,7 +308,7 @@ func (m *Model) resumeToolExecution() (tea.Model, tea.Cmd) {
 		Decision: decision,
 		MsgIdx:   msgIdx,
 		Checkpoint: func() error {
-			return m.persistAutoSave()
+			return m.saveSession()
 		},
 	}
 	// Derive the worker context from the turn context so a single
@@ -408,8 +407,8 @@ func (m Model) handleToolEvent(event chat.ToolEvent) (tea.Model, tea.Cmd) {
 		m.session.UIStream.reset()
 		(&m).narrator.cancelNarration() // aborted turn: kill narration group
 		(&m).setChatMode()
-		nm, autoSaveCmd := m.autoSave()
-		return nm, autoSaveCmd
+		_ = m.saveSession()
+		return m, nil
 
 	case chat.ToolEventError:
 		msg := "tool execution failed"

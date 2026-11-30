@@ -18,7 +18,7 @@ import (
 
 type RunOptions struct {
 	AgentName, SessionName, Prompt, Mode, Model, WorkingDir, AgentSystem string
-	ActiveSkill, AutosaveName, AuthMode                                  string
+	ActiveSkill, SaveName, AuthMode                                  string
 	MemoryNamespace, MemoryInstructions                                  string
 	Thinking                                                              *bool
 	ToolNames, SkillNames, CallableAgentNames                            []string
@@ -61,7 +61,7 @@ func (runCmd) Flags(f *pflag.FlagSet) *RunOptions {
 	f.StringVar(&o.ActiveSkill, "skill", "", "active skill")
 	f.StringSliceVar(&o.CallableAgentNames, "agents", nil, "callable agents")
 	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on exit)")
-	f.StringVar(&o.AutosaveName, "save-name", "", "autosaved session name")
+	f.StringVar(&o.SaveName, "save-name", "", "autosaved session name")
 	f.StringVar(&o.AuthMode, "auth-mode", "", "non-interactive authorization mode")
 	f.StringVar(&o.MemoryNamespace, "memory-namespace", "", "memory namespace")
 	f.StringVar(&o.MemoryInstructions, "memory-instructions", "", "memory instructions")
@@ -99,7 +99,7 @@ func (runCmd) Prepare(cmd *cobra.Command, o *RunOptions, args []string) error {
 	if cmd.Flags().Changed("no-save") && cmd.Flags().Changed("session") {
 		return fmt.Errorf("--no-save cannot be used with --session")
 	}
-	if o.AutosaveName != "" {
+	if o.SaveName != "" {
 	}
 	o.Limits.MaxAgentDepthSet = cmd.Flags().Changed("max-agent-depth")
 	if err := validateRunAuthMode(o.AuthMode); err != nil {
@@ -216,6 +216,10 @@ func executeRun(o *RunOptions) error {
 	if err != nil {
 		return err
 	}
+
+	// Remove sessions that were created with --no-save (persist: false).
+	_, _ = config.RemoveNonPersistentSessions(cfg.paths)
+
 	if o.AgentName != "" && o.SessionName != "" {
 		return fmt.Errorf("--agent cannot be used with --session")
 	}
@@ -269,7 +273,7 @@ func executeRun(o *RunOptions) error {
 		Settings: cfg.settings, Paths: cfg.paths, AgentName: o.AgentName, ExistingSession: existing, SessionName: o.SessionName, Target: runtimeconfig.TargetAutonomous,
 		CLI: runtimeconfig.Overrides{AgentName: o.AgentName, Model: o.Model, Thinking: o.Thinking, WorkingDir: o.WorkingDir, AgentSystem: o.AgentSystem,
 			ToolNames: o.ToolNames, SkillNames: o.SkillNames, ActiveSkill: o.ActiveSkill, CallableAgentNames: o.CallableAgentNames,
-			NoSave: o.noSave, AutosaveName: o.AutosaveName, AuthMode: authMode, MemoryNamespace: o.MemoryNamespace, MemoryInstructions: o.MemoryInstructions,
+			NoSave: o.noSave, SaveName: o.SaveName, AuthMode: authMode, MemoryNamespace: o.MemoryNamespace, MemoryInstructions: o.MemoryInstructions,
 			MaxSteps: o.Limits.MaxSteps, MaxTools: o.Limits.MaxTools, MaxTime: o.Limits.MaxTime, MaxToolResultTokens: o.Limits.MaxToolResultTokens,
 			MaxAgentDepth: o.Limits.MaxAgentDepth, MaxAgentDepthSet: o.Limits.MaxAgentDepthSet},
 	})
@@ -283,8 +287,8 @@ func executeRun(o *RunOptions) error {
 	request := runservice.Request{Session: runtimeconfig.SessionRequest{Paths: cfg.paths, Endpoints: cfg.endpoints, Config: resolved.Config, Catalog: resolved.Catalog, ExistingSession: existing, SessionName: o.SessionName, Prompt: o.Prompt}, ChildSession: childOpts}
 	if runservice.OutputMode(o.Mode) == runservice.OutputStream {
 		stream := runservice.NewStreamWriter(os.Stdout)
-		saved := resolved.Config.Autosave.Enabled
-		if err := stream.Write(runservice.StreamEnvelope{Event: "session_start", Saved: &saved, SessionName: resolved.Config.Autosave.Name}); err != nil {
+		persist := resolved.Config.Persist
+		if err := stream.Write(runservice.StreamEnvelope{Event: "session_start", Persist: &persist, SessionName: resolved.Config.Name}); err != nil {
 			return err
 		}
 		request.OnEvent = func(event chat.LoopEvent) { _ = stream.WriteLoopEvent(event) }

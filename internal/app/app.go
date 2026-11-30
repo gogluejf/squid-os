@@ -331,8 +331,7 @@ func (m *Model) setNotification(level ui.NotificationLevel, msg string) {
 
 func (m *Model) clearNotification() { m.notification = ui.Notification{} }
 
-// quitCmd returns a command that cleans up the session workspace (including
-// incognito temp directories) and then quits the TUI.
+// quitCmd shuts down the session and quits the TUI.
 func (m *Model) quitCmd() tea.Msg {
 	// Voice: shutdown kills any in-flight speech group (process groups die
 	// with us, but cancel gives a clean kill + state teardown).

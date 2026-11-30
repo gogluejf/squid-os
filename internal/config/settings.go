@@ -73,7 +73,6 @@ type Settings struct {
 	SystemPromptFile    string `json:"system_prompt_file"`
 	MaxHistory          int    `json:"max_history"`
 	LastSessionName     string `json:"last_session_name"`
-	AutoSave            bool   `json:"auto_save"`
 	AutoLoadLastSession bool   `json:"auto_load_last_session"`
 	ContextWindow       int    `json:"context_window"`
 	ContextCompaction   bool   `json:"context_compaction"`

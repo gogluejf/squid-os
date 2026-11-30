@@ -35,8 +35,12 @@ func (m Model) openSaveSessionPrompt() (Model, tea.Cmd) {
 	if name == "" {
 		name = time.Now().Format("2006-01-02_15-04")
 	}
+	title := "Save Session"
+	if m.session.Doc.Config.Persist {
+		title = "Rename Session"
+	}
 	prompt := &component.Prompt{
-		Title: "Save Session",
+		Title: title,
 		Label: "Name:",
 		Value: name,
 		OnConfirm: func(value string, ctx any) tea.Cmd {
@@ -81,8 +85,8 @@ func (m Model) clearSession() (Model, tea.Cmd) {
 	m.session = NewRootUISession(sessionConfig.Config, m.paths, sessionConfig.Catalog)
 	m.settings.LastSessionName = ""
 	_ = config.SaveSettings(m.paths, m.settings)
-	if m.settings.AutoSave {
-		(&m).setNotification(ui.NotificationInfo, "new session started, will auto-save")
+	if m.session.Doc.Config.Persist {
+		(&m).setNotification(ui.NotificationInfo, "new session started, will be saved")
 	} else {
 		(&m).setNotification(ui.NotificationInfo, "new session started  ·  ctrl+s to save")
 	}

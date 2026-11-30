@@ -12,7 +12,7 @@ func TestBootstrapFreshRootAutosaveOffHasDirectoryButDoesNotCheckpoint(t *testin
 	paths := config.Paths{Sessions: t.TempDir()}
 	session, _, err := bootstrapSession(Request{Session: runtimeconfig.SessionRequest{
 		Paths:  paths,
-		Config: config.SessionConfig{Autosave: config.SessionAutosave{Enabled: false}},
+		Config: config.SessionConfig{Persist: false},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestBootstrapChildAutosaveOffHasDirectoryButDoesNotCheckpoint(t *testing.T)
 	paths := config.Paths{Sessions: t.TempDir()}
 	parentDir := config.RootSessionDir(paths, "parent")
 	session, _, err := bootstrapSession(Request{
-		Session: runtimeconfig.SessionRequest{Paths: paths, Config: config.SessionConfig{Autosave: config.SessionAutosave{Enabled: false}}},
+		Session: runtimeconfig.SessionRequest{Paths: paths, Config: config.SessionConfig{Persist: false}},
 		ChildSession: &config.ChildSessionOptions{
 			ID: "child", ParentID: "parent", RootID: "parent", ParentToolCallID: "tool", Depth: 1, ParentSessionDir: parentDir,
 		},
@@ -64,7 +64,7 @@ func TestBootstrapChildAutosaveOffHasDirectoryButDoesNotCheckpoint(t *testing.T)
 
 func TestBootstrapFreshRootUsesAutosaveNameDirectory(t *testing.T) {
 	paths := config.Paths{Sessions: t.TempDir()}
-	cfg := config.SessionConfig{Autosave: config.SessionAutosave{Enabled: true, Name: "fresh-root"}}
+	cfg := config.SessionConfig{Name: "fresh-root", Persist: true}
 
 	session, _, err := bootstrapSession(Request{Session: runtimeconfig.SessionRequest{Paths: paths, Config: cfg}})
 	if err != nil {
@@ -76,10 +76,10 @@ func TestBootstrapFreshRootUsesAutosaveNameDirectory(t *testing.T) {
 	}
 }
 
-func TestBootstrapContinuedRootForksToExplicitAutosaveName(t *testing.T) {
+func TestBootstrapContinuedRootRenamesToExplicitName(t *testing.T) {
 	paths := config.Paths{Sessions: t.TempDir()}
 	sourceDir := config.RootSessionDir(paths, "foo")
-	doc := config.NewSessionDoc(config.SessionConfig{Autosave: config.SessionAutosave{Enabled: true, Name: "bar"}})
+	doc := config.NewSessionDoc(config.SessionConfig{Name: "bar", Persist: true})
 	sourceID := doc.Identity.ID
 	if err := config.SaveSessionDoc(sourceDir, doc, nil); err != nil {
 		t.Fatal(err)
@@ -97,21 +97,22 @@ func TestBootstrapContinuedRootForksToExplicitAutosaveName(t *testing.T) {
 	if session.SessionDir != want {
 		t.Fatalf("SessionDir = %q, want %q", session.SessionDir, want)
 	}
-	if session.Doc.Identity.ID == sourceID {
-		t.Fatal("save-name continuation did not fork identity")
+	// Rename preserves identity — no fork.
+	if session.Doc.Identity.ID != sourceID {
+		t.Fatalf("name continuation changed identity from %q to %q", sourceID, session.Doc.Identity.ID)
 	}
 	persisted, err := config.LoadSessionDoc(want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.Config.Autosave.Name != "bar" {
-		t.Fatalf("forked autosave name = %q, want bar", persisted.Config.Autosave.Name)
+	if persisted.Config.Name != "bar" {
+		t.Fatalf("renamed name = %q, want bar", persisted.Config.Name)
 	}
 }
 
 func TestBootstrapContinuedRootUsesLoadedNameDirectory(t *testing.T) {
 	paths := config.Paths{Sessions: t.TempDir()}
-	doc := config.NewSessionDoc(config.SessionConfig{Autosave: config.SessionAutosave{Enabled: true, Name: "continued"}})
+	doc := config.NewSessionDoc(config.SessionConfig{Name: "continued", Persist: true})
 
 	session, _, err := bootstrapSession(Request{Session: runtimeconfig.SessionRequest{
 		Paths:           paths,

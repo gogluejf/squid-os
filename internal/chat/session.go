@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -43,24 +44,23 @@ type Session struct {
 	turnCancel context.CancelFunc
 }
 
-// NewRootSession creates a root session with a canonical directory. Persistence
-// still depends on Autosave.Enabled or an explicit save.
+// NewRootSession creates a root session with a canonical directory.
 func NewRootSession(cfg config.SessionConfig, paths config.Paths, catalog runtimeconfig.Catalog) *Session {
-	name := sessionName(cfg.Autosave.Name)
+	name := sessionName(cfg.Name)
 	id := uuid.New().String()
 	return newSessionWithIdentity(cfg, config.SessionIdentity{ID: id, RootID: id}, config.RootSessionDir(paths, name), paths, catalog)
 }
 
 // NewChildSession creates a child session beneath its immediate parent.
 func NewChildSession(cfg config.SessionConfig, identity config.SessionIdentity, parentSessionDir string, paths config.Paths, catalog runtimeconfig.Catalog) *Session {
-	name := sessionName(cfg.Autosave.Name)
+	name := sessionName(cfg.Name)
 	return newSessionWithIdentity(cfg, identity, config.ChildSessionDir(parentSessionDir, name), paths, catalog)
 }
 
 func newSessionWithIdentity(cfg config.SessionConfig, identity config.SessionIdentity, sessionDir string, paths config.Paths, catalog runtimeconfig.Catalog) *Session {
 	name := filepath.Base(sessionDir)
-	if cfg.Autosave.Name == "" {
-		cfg.Autosave.Name = name
+	if cfg.Name == "" {
+		cfg.Name = name
 	}
 	doc := config.NewSessionDocWithIdentity(cfg, identity)
 	s := &Session{Doc: doc, Paths: paths, Catalog: catalog, SessionDir: sessionDir}
@@ -121,30 +121,29 @@ func initSessionMessages(s *Session, cfg config.SessionConfig) *Session {
 	return s
 }
 
-// LoadSession wraps a persisted session at its canonical source directory. For
-// roots, a different configured autosave name forks the complete tree first.
-// Children always remain at their supplied nested directory.
+// LoadSession wraps a persisted session at its canonical source directory.
+// For roots whose configured name differs from the directory name, the session
+// tree is renamed to match the name. Children always remain at their supplied
+// nested directory.
 func LoadSession(sd config.SessionDoc, sessionDir string, paths config.Paths, catalog runtimeconfig.Catalog) (*Session, error) {
 	currentName := filepath.Base(sessionDir)
 	isRoot := sd.Identity.Depth == 0 && sd.Identity.ParentID == ""
-	if !isRoot && sd.Config.Autosave.Enabled && sd.Config.Autosave.Name != "" && sd.Config.Autosave.Name != currentName {
-		return nil, fmt.Errorf("child session save-as is not supported: current=%q requested=%q", currentName, sd.Config.Autosave.Name)
+	if !isRoot && sd.Config.Name != "" && sd.Config.Name != currentName {
+		return nil, fmt.Errorf("child session save-as is not supported: current=%q requested=%q", currentName, sd.Config.Name)
 	}
 
 	locationChanged := false
-	if isRoot && sd.Config.Autosave.Enabled {
-		destinationName := sd.Config.Autosave.Name
-		if destinationName != "" && destinationName != filepath.Base(sessionDir) {
-			destinationDir := config.RootSessionDir(paths, destinationName)
-			if _, err := config.ForkSessionTree(sessionDir, destinationDir); err != nil {
-				return nil, fmt.Errorf("fork loaded session: %w", err)
+	if isRoot && sd.Config.Name != "" && sd.Config.Name != filepath.Base(sessionDir) {
+		// Only rename if the source session actually exists on disk.
+		// This prevents renaming sessions that were created in-memory but never saved.
+		if _, err := os.Stat(sessionDir); err == nil {
+			destinationDir := config.RootSessionDir(paths, sd.Config.Name)
+			if _, err := os.Stat(destinationDir); err == nil {
+				return nil, fmt.Errorf("rename destination already exists: %s", destinationDir)
 			}
-			forked, err := config.LoadSessionDoc(destinationDir)
-			if err != nil {
-				return nil, fmt.Errorf("load forked session: %w", err)
+			if err := os.Rename(sessionDir, destinationDir); err != nil {
+				return nil, fmt.Errorf("rename loaded session: %w", err)
 			}
-			sd = forked
-			sd.Config.Autosave.Name = destinationName
 			sessionDir = destinationDir
 			locationChanged = true
 		}
@@ -160,7 +159,7 @@ func LoadSession(sd config.SessionDoc, sessionDir string, paths config.Paths, ca
 	s.InitWorkspace()
 	if locationChanged {
 		if err := s.Save(); err != nil {
-			return nil, fmt.Errorf("persist fork destination config: %w", err)
+			return nil, fmt.Errorf("persist renamed session: %w", err)
 		}
 	}
 	if msgIdx, repaired := s.repairInterruptedTools(); repaired {
@@ -702,8 +701,7 @@ func (s *Session) GetAttachment(id string) (media.Attachment, string, error) {
 }
 
 // mediaBaseDir returns the directory where session media files are stored.
-// Before the first save this is the temporary workspace dir; after save
-// (or on load) it is the session media dir.
+// It is the session media dir (sessionDir/media).
 func (s *Session) mediaBaseDir() string {
 	if ws := s.EnsureWorkspace(); ws != nil {
 		return ws.Dir()

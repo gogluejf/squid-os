@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
@@ -11,12 +10,11 @@ import (
 	"squid-os/internal/app"
 	"squid-os/internal/config"
 	"squid-os/internal/localinput"
-	"squid-os/internal/media"
 	runtimeconfig "squid-os/internal/runtime"
 )
 
 type TUIOptions struct {
-	Prompt, SessionName, Model, WorkingDir, AgentName, AgentSystem, ActiveSkill, AutosaveName, AuthMode string
+	Prompt, SessionName, Model, WorkingDir, AgentName, AgentSystem, ActiveSkill, SaveName, AuthMode string
 	MemoryNamespace, MemoryInstructions                                                                 string
 	Thinking                                                                                              *bool
 	InputInstance                                                                                       string
@@ -62,7 +60,7 @@ func (tuiCmd) Flags(f *pflag.FlagSet) *TUIOptions {
 	f.StringVar(&o.MemoryInstructions, "memory-instructions", "", "memory instructions")
 	f.StringVar(&o.InputInstance, "input-instance", "", "local input gateway instance ID (socket identity)")
 	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on exit)")
-	f.StringVar(&o.AutosaveName, "save-name", "", "autosaved session name")
+	f.StringVar(&o.SaveName, "save-name", "", "autosaved session name")
 	f.IntVar(&o.Limits.MaxSteps, "max-steps", 0, "maximum loop steps")
 	f.IntVar(&o.Limits.MaxTools, "max-tools", 0, "maximum tool executions")
 	f.StringVar(&o.Limits.MaxTime, "max-time", "", "maximum duration")
@@ -84,7 +82,7 @@ func (tuiCmd) Prepare(cmd *cobra.Command, o *TUIOptions, args []string) error {
 	if cmd.Flags().Changed("no-save") && cmd.Flags().Changed("session") {
 		return fmt.Errorf("--no-save cannot be used with --session")
 	}
-	if o.AutosaveName != "" {
+	if o.SaveName != "" {
 	}
 	o.Limits.MaxAgentDepthSet = cmd.Flags().Changed("max-agent-depth")
 	if err := validateTUIAuthMode(o.AuthMode); err != nil {
@@ -116,12 +114,8 @@ func launchTUI(opts *TUIOptions) error {
 		return err
 	}
 
-	// Clean up stale temporary workspaces from crashed or abandoned sessions.
-	_ = media.CleanupStale(media.CleanupPolicy{
-		Root:       cfg.paths.TempFolder,
-		OlderThan:  24 * time.Hour,
-		MaxEntries: 100,
-	})
+	// Remove sessions that were created with --no-save (persist: false).
+	_, _ = config.RemoveNonPersistentSessions(cfg.paths)
 
 	var existing *config.SessionDoc
 	sessionName := opts.SessionName
@@ -172,7 +166,7 @@ func launchTUI(opts *TUIOptions) error {
 			AgentName: opts.AgentName, Model: opts.Model, Thinking: opts.Thinking,
 			WorkingDir: opts.WorkingDir, AgentSystem: opts.AgentSystem, ToolNames: opts.ToolNames,
 			SkillNames: opts.SkillNames, ActiveSkill: opts.ActiveSkill, CallableAgentNames: opts.CallableAgentNames,
-			NoSave: opts.noSave, AutosaveName: opts.AutosaveName, AuthMode: authMode,
+			NoSave: opts.noSave, SaveName: opts.SaveName, AuthMode: authMode,
 			MemoryNamespace: opts.MemoryNamespace, MemoryInstructions: opts.MemoryInstructions,
 			MaxSteps: opts.Limits.MaxSteps, MaxTools: opts.Limits.MaxTools, MaxTime: opts.Limits.MaxTime,
 			MaxToolResultTokens: opts.Limits.MaxToolResultTokens, MaxAgentDepth: opts.Limits.MaxAgentDepth,

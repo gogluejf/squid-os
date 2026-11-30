@@ -131,8 +131,8 @@ func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
 
 	s := &chat.Session{Doc: config.SessionDoc{FileState: map[string]config.FileStateEntry{}}}
 	s.Doc.Config.Tools = []string{"bash"}
-	s.Doc.Config.Autosave.Enabled = true
-	s.Doc.Config.Autosave.Name = "session"
+	s.Doc.Config.Persist = true
+	s.Doc.Config.Name = "session"
 	s.SessionDir = sessionDir
 	s.Doc.Messages = []config.Message{{
 		ID:   "msg_1",
@@ -156,7 +156,7 @@ func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
 		MsgIdx:   0,
 		Decision: &chat.AuthDecision{Approved: true, Instructions: tuiAuthInstructionText},
 		Checkpoint: func() error {
-			err := m.persistAutoSave()
+			err := m.saveSession()
 			if err != nil {
 				checkpointErrs++
 			}
@@ -171,7 +171,7 @@ func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
 
 	// The worker's final checkpoint runs before the instruction append; the
 	// boundary save that captures it is the TUI's post-Done autosave.
-	if err := m.persistAutoSave(); err != nil {
+	if err := m.saveSession(); err != nil {
 		t.Fatalf("boundary autosave: %v", err)
 	}
 

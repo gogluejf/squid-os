@@ -8,7 +8,6 @@
   "system_prompt_file": "default.md",
   "max_history": 500,
   "last_session_name": "",
-  "auto_save": true,
   "auto_load_last_session": true,
   "context_window": 200000,
   "context_compaction": true,

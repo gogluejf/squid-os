@@ -123,11 +123,10 @@ type SessionDoc struct {
 	FileState   map[string]FileStateEntry `json:"file_state,omitempty"`
 }
 
-// SessionMeta holds timestamps and persistence flag.
+// SessionMeta holds timestamps.
 type SessionMeta struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
-	Persist   bool   `json:"persist,omitempty"`
 }
 
 // SessionConfig is the single runtime configuration for a session.
@@ -147,7 +146,8 @@ type SessionConfig struct {
 	SkillPolicy       CapabilityPolicy  `json:"skill_policy"`
 	AgentPolicy       CapabilityPolicy  `json:"agent_policy"`
 	Memory            SessionMemory     `json:"memory,omitempty"`
-	Autosave          SessionAutosave   `json:"autosave,omitempty"`
+	Name              string            `json:"name,omitempty"`
+	Persist           bool              `json:"persist,omitempty"`
 	Limits            SessionLimits     `json:"limits,omitempty"`
 	DebugEnabled      bool              `json:"debug_enabled,omitempty"`
 	ContextCompaction bool              `json:"context_compaction"`
@@ -174,11 +174,6 @@ type SessionMemory struct {
 	Namespace    string `json:"namespace,omitempty"`
 	Path         string `json:"path,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
-}
-
-type SessionAutosave struct {
-	Enabled bool   `json:"enabled"`
-	Name    string `json:"name,omitempty"`
 }
 
 type SessionLimits struct {
@@ -340,7 +335,6 @@ func NewSessionDocWithIdentity(cfg SessionConfig, identity SessionIdentity) Sess
 		Meta: SessionMeta{
 			CreatedAt: now,
 			UpdatedAt: now,
-			Persist:   cfg.Autosave.Enabled,
 		},
 		Initial:  CloneSessionConfig(cfg),
 		Config:   cfg,
@@ -566,325 +560,36 @@ func ListSessions(p Paths) []SessionInfo {
 	return sessions
 }
 
-// SessionTreeForkResult holds the outcome of a session-tree fork operation.
-type SessionTreeForkResult struct {
-	// RootIdentity is the new identity assigned to the forked root session.
-	RootIdentity SessionIdentity
-	// IDMap maps every original session ID to its new forked ID.
-	IDMap map[string]string
-}
-
-// ForkSessionTree copies the complete recursive session tree rooted at sourceDir
-// into destinationDir, rewriting every session identity and tool-call child link
-// so the forked tree is fully independent of the source.
-//
-// The directory layout (agents subdirectories, child names, depth, ParentToolCallID,
-// messages, configs) is preserved. Only ID-related fields are remapped:
-//
-//   - Identity.ID → new unique ID
-//   - Identity.ParentID → mapped new ID (empty for the new root)
-//   - Identity.RootID → new root ID for all sessions in the fork
-//   - ToolCallEntry.Execution.ChildSessionID → mapped new ID
-//
-// Returns an error if:
-//
-//   - Source directory or chat.json does not exist.
-//   - Destination already contains a session document (collision).
-//   - A copied child's identity is inconsistent with its parent (broken lineage).
-//   - The forked tree would contain duplicate IDs.
-func ForkSessionTree(sourceDir string, destinationDir string) (SessionTreeForkResult, error) {
-	// 1. Validate source
-	sourceDocPath := SessionFilePath(sourceDir)
-	if _, err := os.Stat(sourceDocPath); os.IsNotExist(err) {
-		return SessionTreeForkResult{}, fmt.Errorf("source session document not found: %s", sourceDocPath)
-	}
-
-	// 2. Refuse any destination collision so the final rename is atomic.
-	if _, err := os.Stat(destinationDir); err == nil {
-		return SessionTreeForkResult{}, fmt.Errorf("destination session already exists: %s", destinationDir)
-	} else if !os.IsNotExist(err) {
-		return SessionTreeForkResult{}, fmt.Errorf("inspect destination session: %w", err)
-	}
-
-	// 3. Collect all chat.json paths in the source tree, relative to sourceDir
-	relPaths, err := collectChatJSONPaths(sourceDir)
-	if err != nil {
-		return SessionTreeForkResult{}, fmt.Errorf("collect source tree: %w", err)
-	}
-	if len(relPaths) == 0 {
-		return SessionTreeForkResult{}, fmt.Errorf("no session documents found in source directory: %s", sourceDir)
-	}
-
-	// 4. Load all source sessions
-	type sessionNode struct {
-		relPath string
-		doc     SessionDoc
-	}
-	nodes := make([]sessionNode, 0, len(relPaths))
-	for _, rel := range relPaths {
-		absPath := filepath.Join(sourceDir, rel)
-		dir := filepath.Dir(absPath)
-		doc, err := LoadSessionDoc(dir)
-		if err != nil {
-			return SessionTreeForkResult{}, fmt.Errorf("load source session %s: %w", rel, err)
-		}
-		nodes = append(nodes, sessionNode{relPath: rel, doc: doc})
-	}
-
-	// 5. Index source sessions by ID and relative document path.
-	sourceIDs := make(map[string]bool, len(nodes))
-	nodesByPath := make(map[string]sessionNode, len(nodes))
-	for _, n := range nodes {
-		if n.doc.Identity.ID == "" {
-			return SessionTreeForkResult{}, fmt.Errorf("source session %s has an empty ID", n.relPath)
-		}
-		if sourceIDs[n.doc.Identity.ID] {
-			return SessionTreeForkResult{}, fmt.Errorf("source tree has duplicate ID %q", n.doc.Identity.ID)
-		}
-		sourceIDs[n.doc.Identity.ID] = true
-		nodesByPath[filepath.Clean(n.relPath)] = n
-	}
-
-	// 6. Identify and validate the root document.
-	root, ok := nodesByPath["chat.json"]
-	if !ok {
-		return SessionTreeForkResult{}, fmt.Errorf("no root session found at source directory: %s", sourceDir)
-	}
-	rootID := root.doc.Identity.ID
-	if root.doc.Identity.ParentID != "" || root.doc.Identity.ParentToolCallID != "" || root.doc.Identity.Depth != 0 || root.doc.Identity.RootID != rootID {
-		return SessionTreeForkResult{}, fmt.Errorf("source root session has invalid identity")
-	}
-
-	// Validate each descendant against its filesystem parent and originating tool link.
-	for _, n := range nodes {
-		if n.relPath == "chat.json" {
-			continue
-		}
-		relDir := filepath.Dir(n.relPath)
-		parts := splitCleanPath(relDir)
-		if len(parts) < 2 || len(parts)%2 != 0 {
-			return SessionTreeForkResult{}, fmt.Errorf("source session has invalid child layout: %s", n.relPath)
-		}
-		for i := 0; i < len(parts); i += 2 {
-			if parts[i] != "agents" {
-				return SessionTreeForkResult{}, fmt.Errorf("source session has invalid child layout: %s", n.relPath)
-			}
-			if err := ValidateSessionName(parts[i+1]); err != nil {
-				return SessionTreeForkResult{}, fmt.Errorf("source session has invalid child name in %s: %w", n.relPath, err)
-			}
-		}
-
-		parentRelPath := "chat.json"
-		if len(parts) > 2 {
-			parentRelPath = filepath.Join(filepath.Join(parts[:len(parts)-2]...), "chat.json")
-		}
-		parent, ok := nodesByPath[parentRelPath]
-		if !ok {
-			return SessionTreeForkResult{}, fmt.Errorf("source session %s has no filesystem parent session", n.relPath)
-		}
-		if n.doc.Identity.ParentID != parent.doc.Identity.ID {
-			return SessionTreeForkResult{}, fmt.Errorf("source tree has broken lineage: session %s ParentID %q does not match parent %q", n.relPath, n.doc.Identity.ParentID, parent.doc.Identity.ID)
-		}
-		if n.doc.Identity.RootID != rootID {
-			return SessionTreeForkResult{}, fmt.Errorf("source session %s RootID %q does not match root %q", n.relPath, n.doc.Identity.RootID, rootID)
-		}
-		if n.doc.Identity.Depth != parent.doc.Identity.Depth+1 {
-			return SessionTreeForkResult{}, fmt.Errorf("source session %s depth %d does not follow parent depth %d", n.relPath, n.doc.Identity.Depth, parent.doc.Identity.Depth)
-		}
-	}
-
-	// Every persisted child link must resolve to the expected child document.
-	for _, n := range nodes {
-		parentDir := filepath.Dir(n.relPath)
-		for _, msg := range n.doc.Messages {
-			for _, tc := range msg.ToolCalls {
-				if tc.Execution.ChildSessionID == "" && tc.Execution.ChildSessionName == "" {
-					continue
-				}
-				if tc.Execution.ChildSessionID == "" || tc.Execution.ChildSessionName == "" {
-					return SessionTreeForkResult{}, fmt.Errorf("source session %s has incomplete child link on tool call %q", n.relPath, tc.ID)
-				}
-				if err := ValidateSessionName(tc.Execution.ChildSessionName); err != nil {
-					return SessionTreeForkResult{}, fmt.Errorf("source session %s has invalid child link name: %w", n.relPath, err)
-				}
-				childPath := filepath.Join(parentDir, "agents", tc.Execution.ChildSessionName, "chat.json")
-				child, ok := nodesByPath[childPath]
-				if !ok || child.doc.Identity.ID != tc.Execution.ChildSessionID {
-					return SessionTreeForkResult{}, fmt.Errorf("source session %s tool call %q has a dangling child link", n.relPath, tc.ID)
-				}
-			}
-		}
-	}
-
-	// 7. Generate new IDs and build the map
-	idMap := make(map[string]string, len(nodes))
-	for _, n := range nodes {
-		newID := uuid.New().String()
-		idMap[n.doc.Identity.ID] = newID
-	}
-
-	// 8. Determine new root ID
-	newRootID := idMap[rootID]
-
-	// 9. Rewrite into a temporary sibling tree, then atomically rename it.
-	now := time.Now().UTC().Format(time.RFC3339)
-	tempDir, err := os.MkdirTemp(filepath.Dir(destinationDir), "."+filepath.Base(destinationDir)+".fork-")
-	if err != nil {
-		return SessionTreeForkResult{}, fmt.Errorf("create temporary fork directory: %w", err)
-	}
-	cleanupTemp := true
-	defer func() {
-		if cleanupTemp {
-			_ = os.RemoveAll(tempDir)
-		}
-	}()
-
-	for _, n := range nodes {
-		doc := n.doc // copy struct
-
-		// Rewrite identity
-		doc.Identity.ID = idMap[doc.Identity.ID]
-		if doc.Identity.ParentID != "" {
-			doc.Identity.ParentID = idMap[doc.Identity.ParentID]
-		}
-		doc.Identity.RootID = newRootID
-
-		// Rewrite child session IDs in tool executions
-		for mi := range doc.Messages {
-			for ti := range doc.Messages[mi].ToolCalls {
-				tc := &doc.Messages[mi].ToolCalls[ti]
-				if tc.Execution.ChildSessionID != "" {
-					if newChildID, ok := idMap[tc.Execution.ChildSessionID]; ok {
-						tc.Execution.ChildSessionID = newChildID
-					}
-				}
-			}
-		}
-
-		// Update timestamps to reflect the fork
-		doc.Meta.CreatedAt = now
-		doc.Meta.UpdatedAt = now
-
-		// Compute temporary destination directory.
-		destSubDir := filepath.Join(tempDir, filepath.Dir(n.relPath))
-		destDocPath := SessionFilePath(destSubDir)
-
-		// Write
-		data, err := json.MarshalIndent(doc, "", "  ")
-		if err != nil {
-			return SessionTreeForkResult{}, fmt.Errorf("marshal forked session %s: %w", n.relPath, err)
-		}
-		if err := os.MkdirAll(filepath.Dir(destDocPath), 0755); err != nil {
-			return SessionTreeForkResult{}, fmt.Errorf("create destination directory %s: %w", filepath.Dir(destDocPath), err)
-		}
-		if err := os.WriteFile(destDocPath, data, 0644); err != nil {
-			return SessionTreeForkResult{}, fmt.Errorf("write forked session %s: %w", destDocPath, err)
-		}
-	}
-
-	// 10. Copy media directories for all session nodes.
-	for _, n := range nodes {
-		sourceSessionDir := filepath.Dir(filepath.Join(sourceDir, n.relPath))
-		destSessionDir := filepath.Dir(filepath.Join(tempDir, n.relPath))
-
-		if err := copyMediaDir(sourceSessionDir, destSessionDir); err != nil {
-			return SessionTreeForkResult{}, fmt.Errorf("copy media for %s: %w", n.relPath, err)
-		}
-	}
-
-	// 11. Validate the forked tree has no duplicate new IDs.
-	seenNewIDs := make(map[string]bool, len(idMap))
-	for _, newID := range idMap {
-		if seenNewIDs[newID] {
-			return SessionTreeForkResult{}, fmt.Errorf("forked tree contains duplicate ID %q", newID)
-		}
-		seenNewIDs[newID] = true
-	}
-
-	if err := os.Rename(tempDir, destinationDir); err != nil {
-		return SessionTreeForkResult{}, fmt.Errorf("publish forked session tree: %w", err)
-	}
-	cleanupTemp = false
-
-	return SessionTreeForkResult{
-		RootIdentity: SessionIdentity{
-			ID:     newRootID,
-			RootID: newRootID,
-			Depth:  0,
-		},
-		IDMap: idMap,
-	}, nil
-}
-
-func splitCleanPath(path string) []string {
-	if path == "." || path == "" {
-		return nil
-	}
-	var parts []string
-	for path != "." && path != "" {
-		dir, base := filepath.Split(path)
-		parts = append([]string{base}, parts...)
-		path = filepath.Clean(dir)
-	}
-	return parts
-}
-
-// collectChatJSONPaths walks the directory tree rooted at dir and returns
-// relative paths to every chat.json file it finds.
-func collectChatJSONPaths(dir string) ([]string, error) {
-	var results []string
-	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() && info.Name() == "chat.json" {
-			rel, err := filepath.Rel(dir, path)
-			if err != nil {
-				return err
-			}
-			results = append(results, rel)
-		}
-		return nil
-	})
+// RemoveNonPersistentSessions deletes session directories whose chat.json has
+// config.persist set to false. These are sessions created with --no-save,
+// which are intended to be transient and cleaned up on the next startup.
+// It returns the list of removed session names.
+func RemoveNonPersistentSessions(p Paths) ([]string, error) {
+	entries, err := os.ReadDir(p.Sessions)
 	if err != nil {
 		return nil, err
 	}
-	return results, nil
-}
 
-// copyMediaDir copies the media/ subdirectory from srcDir to dstDir.
-func copyMediaDir(srcDir, dstDir string) error {
-	srcMedia := filepath.Join(srcDir, "media")
-	dstMedia := filepath.Join(dstDir, "media")
-
-	entries, err := os.ReadDir(srcMedia)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read source media dir %s: %w", srcMedia, err)
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-
-	if err := os.MkdirAll(dstMedia, 0755); err != nil {
-		return fmt.Errorf("create destination media dir %s: %w", dstMedia, err)
-	}
-
+	var removed []string
 	for _, e := range entries {
-		if e.IsDir() {
+		if !e.IsDir() {
 			continue
 		}
-		srcPath := filepath.Join(srcMedia, e.Name())
-		dstPath := filepath.Join(dstMedia, e.Name())
-		data, err := os.ReadFile(srcPath)
+		dir := filepath.Join(p.Sessions, e.Name())
+		doc, err := LoadSessionDoc(dir)
 		if err != nil {
-			return fmt.Errorf("read %s: %w", srcPath, err)
+			// Skip sessions we can't read (e.g. missing chat.json).
+			continue
 		}
-		if err := os.WriteFile(dstPath, data, 0644); err != nil {
-			return fmt.Errorf("write %s: %w", dstPath, err)
+		if doc.Config.Persist {
+			continue
 		}
+		if err := os.RemoveAll(dir); err != nil {
+			return removed, fmt.Errorf("remove session %s: %w", e.Name(), err)
+		}
+		removed = append(removed, e.Name())
 	}
-	return nil
+
+	return removed, nil
 }
+

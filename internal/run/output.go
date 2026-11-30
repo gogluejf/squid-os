@@ -26,7 +26,7 @@ type StreamEnvelope struct {
 	ToolCallID  string `json:"tool_call_id,omitempty"`
 	Tool        string `json:"tool,omitempty"`
 	Text        string `json:"text,omitempty"`
-	Saved       *bool  `json:"saved,omitempty"`
+	Persist     *bool  `json:"persist,omitempty"`
 	SessionName string `json:"session,omitempty"`
 	StopReason  string `json:"stop_reason,omitempty"`
 	Status      string `json:"status,omitempty"`

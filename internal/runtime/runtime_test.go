@@ -114,7 +114,8 @@ func TestApplyToExistingSessionSeparatesPendingAndDirectFields(t *testing.T) {
 		Agents:       []config.CapabilityRef{{Scope: "global", Name: "coder"}},
 		AuthMode:     config.AuthorizationEndOnWrite,
 		WorkingDir:   "/new",
-		Autosave:     config.SessionAutosave{Enabled: true, Name: "saved"},
+		Name:      "saved",
+		Persist:   true,
 		Limits:       config.SessionLimits{MaxSteps: 9, MaxAgentDepth: 4},
 		DebugEnabled: true,
 	}
@@ -130,7 +131,7 @@ func TestApplyToExistingSessionSeparatesPendingAndDirectFields(t *testing.T) {
 	if doc.Pending == nil || doc.Pending.Inference == nil || doc.Pending.ActiveSkill == nil || doc.Pending.Tools == nil || doc.Pending.Skills == nil || doc.Pending.Agents == nil {
 		t.Fatalf("missing pending changes: %+v", doc.Pending)
 	}
-	if doc.Config.AuthMode != desired.AuthMode || doc.Config.WorkingDir != desired.WorkingDir || doc.Config.Autosave != desired.Autosave || doc.Config.Limits != desired.Limits || !doc.Config.DebugEnabled {
+	if doc.Config.AuthMode != desired.AuthMode || doc.Config.WorkingDir != desired.WorkingDir || doc.Config.Name != desired.Name || doc.Config.Persist != desired.Persist || doc.Config.Limits != desired.Limits || !doc.Config.DebugEnabled {
 		t.Fatalf("direct policies not applied: %+v", doc.Config)
 	}
 }
@@ -152,10 +153,11 @@ func TestExistingRunPreservesSessionAndAppliesCLI(t *testing.T) {
 	doc := config.NewSessionDoc(config.SessionConfig{
 		Inference: config.InferenceConfig{Provider: "agent", Model: "model"},
 		AuthMode:  config.AuthorizationAuto,
-		Autosave:  config.SessionAutosave{Enabled: true, Name: "old"},
+		Name:     "old",
+		Persist: true,
 	})
 	resolved, err := Resolve(Inputs{
-		Settings:        config.Settings{Provider: "settings", Model: "model", Authorization: "ask-on-write", AutoSave: false},
+		Settings:        config.Settings{Provider: "settings", Model: "model", Authorization: "ask-on-write", },
 		Paths:           config.Paths{MemoryDir: "/memory"},
 		ExistingSession: &doc,
 		SessionName:     "session-name",
@@ -168,12 +170,12 @@ func TestExistingRunPreservesSessionAndAppliesCLI(t *testing.T) {
 	if resolved.Config.Inference.Provider != "cli" || resolved.Config.Inference.Model != "model" {
 		t.Fatalf("CLI model should override preserved session inference: %+v", resolved.Config.Inference)
 	}
-	if resolved.Config.AuthMode != config.AuthorizationAuto || !resolved.Config.Autosave.Enabled || resolved.Config.Autosave.Name != "session-name" {
+	if resolved.Config.AuthMode != config.AuthorizationAuto || !resolved.Config.Persist || resolved.Config.Name != "session-name" {
 		t.Fatalf("run continuation should preserve session policy: %+v", resolved)
 	}
 }
 
-func TestResolveAutosaveNamePrecedence(t *testing.T) {
+func TestResolveSaveNamePrecedence(t *testing.T) {
 	tests := []struct {
 		name        string
 		sessionName string
@@ -190,27 +192,27 @@ func TestResolveAutosaveNamePrecedence(t *testing.T) {
 				Settings:    config.Settings{Provider: "p", Model: "m"},
 				Paths:       config.Paths{MemoryDir: "/memory"},
 				SessionName: test.sessionName,
-				CLI:         Overrides{AutosaveName: test.explicit},
+				CLI:         Overrides{SaveName: test.explicit},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if test.want == "" {
-				if resolved.Config.Autosave.Name == "" {
+				if resolved.Config.Name == "" {
 					t.Fatal("expected generated autosave name")
 				}
-			} else if resolved.Config.Autosave.Name != test.want {
-				t.Fatalf("got %q, want %q", resolved.Config.Autosave.Name, test.want)
+			} else if resolved.Config.Name != test.want {
+				t.Fatalf("got %q, want %q", resolved.Config.Name, test.want)
 			}
 		})
 	}
 }
 
-func TestResolveRejectsTraversalAutosaveName(t *testing.T) {
+func TestResolveRejectsTraversalSaveName(t *testing.T) {
 		_, err := Resolve(Inputs{
 		Settings: config.Settings{Provider: "p", Model: "m"},
 		Paths:    config.Paths{MemoryDir: t.TempDir()},
-		CLI:      Overrides{AutosaveName: "../escape"},
+		CLI:      Overrides{SaveName: "../escape"},
 	})
 	if err == nil {
 		t.Fatal("expected traversal autosave name to be rejected")

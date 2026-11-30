@@ -107,7 +107,7 @@ func (m Model) handleChatKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		userText := m.session.destroyLastSequence()
 		m.textarea.SetValue(userText)
 		(&m).setNotification(ui.NotificationInfo, "last message removed  ·  ctrl+z to restore")
-		m.autoSave()
+		_ = m.saveSession()
 		m.refreshViewportFollowing()
 		return m, nil
 
@@ -120,7 +120,7 @@ func (m Model) handleChatKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				(&m).setNotification(ui.NotificationInfo, "message restored")
 			}
-			m.autoSave()
+			_ = m.saveSession()
 			m.refreshViewportFollowing()
 		}
 		return m, nil

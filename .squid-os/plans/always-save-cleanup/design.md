@@ -76,10 +76,9 @@ Eliminate the unsaved-session / temp-workspace / migration complexity. Every reg
 
 - [ ] TUI manual save action: when user saves in TUI, set `meta.persist = true`
 - [ ] On-exit cleanup: if `meta.persist == false`, delete session dir on exit
-- [ ] Remove `auto_save` from `settings.json` and `config.Settings` struct
-- [ ] Migration script: flip `meta.persist` from `false` to `true` for existing sessions
+- [ ] Migration script: add `meta.persist: true` to all existing `chat.json` files
 - [ ] Clean up empty `if o.AutosaveName != "" { }` blocks in CLI
-- [ ] Update `defaultconfig/settings.json` to remove `auto_save`
+- [ ] Remove `SessionPrefix` / `CleanupStale` / `IsSquidTempDir` (after old temp dirs are gone)
 
 ## Out of Scope (separate tasks)
 

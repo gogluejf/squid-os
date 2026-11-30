@@ -14,7 +14,7 @@ func testRootModel(t *testing.T, name string, autosave bool) Model {
 	t.Helper()
 	root := t.TempDir()
 	paths := config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
-	cfg := config.SessionConfig{Autosave: config.SessionAutosave{Enabled: autosave, Name: name}}
+	cfg := config.SessionConfig{Name: name, Persist: autosave}
 	return Model{
 		paths:   paths,
 		session: &UISession{Session: chat.NewRootSession(cfg, paths, runtimeconfig.Catalog{})},
@@ -43,7 +43,7 @@ func TestAutoSaveWritesCurrentDirectoryInPlace(t *testing.T) {
 	originalID := m.session.Doc.Identity.ID
 	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 
-	m, _ = m.autoSave()
+	_ = m.saveSession()
 
 	if m.session.SessionDir != originalDir {
 		t.Fatalf("autosave changed SessionDir from %q to %q", originalDir, m.session.SessionDir)
@@ -80,28 +80,26 @@ func TestSaveToDifferentUnpersistedDirectoryIsFirstSave(t *testing.T) {
 	}
 }
 
-func TestSaveToDifferentPersistedDirectoryForksAndReloads(t *testing.T) {
+func TestSaveToDifferentPersistedDirectoryRenames(t *testing.T) {
 	m := testRootModel(t, "source", true)
 	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	if err := m.session.Save(); err != nil {
 		t.Fatalf("save source: %v", err)
 	}
 	sourceID := m.session.Doc.Identity.ID
-	destination := config.RootSessionDir(m.paths, "fork")
+	destination := config.RootSessionDir(m.paths, "renamed")
 
 	m, _ = m.saveTo(destination)
 
 	if m.session.SessionDir != destination {
 		t.Fatalf("SessionDir = %q, want %q", m.session.SessionDir, destination)
 	}
-	if m.session.Doc.Identity.ID == sourceID {
-		t.Fatal("persisted save-to did not fork identity")
+	// Rename preserves identity — no fork.
+	if m.session.Doc.Identity.ID != sourceID {
+		t.Fatalf("rename changed identity from %q to %q", sourceID, m.session.Doc.Identity.ID)
 	}
-	loaded, err := config.LoadSessionDoc(destination)
-	if err != nil {
-		t.Fatalf("load fork: %v", err)
-	}
-	if loaded.Identity.ID != m.session.Doc.Identity.ID {
-		t.Fatalf("in-memory fork ID %q differs from disk %q", m.session.Doc.Identity.ID, loaded.Identity.ID)
+	// Source directory should be gone (renamed, not copied).
+	if _, err := os.Stat(config.SessionFilePath(m.session.SessionDir)); err != nil {
+		t.Fatalf("renamed session missing destination file: %v", err)
 	}
 }

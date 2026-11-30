@@ -54,6 +54,16 @@ type ThinkingConfig struct {
 	ParseReasoningFromText bool `json:"parse_reasoning_from_text"`
 }
 
+// SmartRenameConfig controls automatic session naming.
+// When enabled (default), the model is called after the first user message
+// to suggest a concise session name. The naming model is resolved from these
+// optional overrides or falls back to the session's current model.
+type SmartRenameConfig struct {
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider,omitempty"` // empty = use session provider
+	Model    string `json:"model,omitempty"`    // empty = use session model
+}
+
 // FileSearchConfig controls bounded filesystem searches for file completion.
 // Default roots are the working directory only.
 type FileSearchConfig struct {
@@ -95,6 +105,9 @@ type Settings struct {
 
 	// Voice configures spoken output.
 	Voice Voice `json:"voice"`
+
+	// SmartRename configures automatic session naming.
+	SmartRename SmartRenameConfig `json:"smart_rename"`
 }
 
 // PasteConfig controls paste behavior in the composer.
@@ -152,8 +165,18 @@ func (s *Settings) NormalizeVoice() {
 }
 
 // LoadSettings loads settings.json from the given config directory.
+//
+// Smart rename defaults to enabled: the default is initialized BEFORE JSON
+// decoding so that a missing "smart_rename" block (or missing "enabled" key)
+// yields enabled=true, while an explicit "enabled": false in the file is
+// preserved (the JSON overwrites the default). This makes "absent block AND
+// absent enabled default true, explicit false survives save/load" hold without
+// inspecting raw JSON keys.
 func LoadSettings(cfgDir string) Settings {
 	var s Settings
+	// Initialize the smart-rename default before decoding so an absent block
+	// defaults to enabled, but an explicit value in the file wins.
+	s.SmartRename.Enabled = true
 	data, err := os.ReadFile(filepath.Join(cfgDir, "settings.json"))
 	if err != nil {
 		s.NormalizeVoice()

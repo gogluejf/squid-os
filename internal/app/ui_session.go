@@ -32,6 +32,14 @@ type UISession struct {
 	blockRanges         []BlockLineRange
 	undoStack           [][]config.Message
 	expand              *ui.ExpandTracker
+	// naming is the application-level naming coordinator that owns the
+	// shared first-user-message admission hook. It is a back-reference set
+	// by the owning Model (New / loadUISession / clearSession) so every
+	// interactive admission path converges on one trigger:
+	// AppendUser → naming.OnUserMessage. There are no per-transport naming
+	// hooks; keyboard, socket and queued-input delivery all append through
+	// AppendUser. Nil = no-op (headless / unowned sessions).
+	naming *NamingCoordinator
 }
 
 func NewRootUISession(cfg config.SessionConfig, paths config.Paths, catalog runtimeconfig.Catalog) *UISession {
@@ -44,6 +52,20 @@ func LoadRootUISession(sd config.SessionDoc, sourceName string, paths config.Pat
 		return nil, err
 	}
 	return &UISession{Session: session, expand: ui.NewExpandTracker(false)}, nil
+}
+
+// AppendUser appends a real user message to the session and fires the shared
+// first-user-message admission hook (naming capture). It is the ONE
+// interactive admission point: keyboard Enter (sendMessage), socket delivery
+// (sendLocalSocketMessage) and queued-input boundary drain (drainBoundary)
+// all append through it, so the naming lifecycle sees exactly one trigger
+// per user message with no per-transport naming hooks. Non-user messages
+// (assistant, tool, synthetic) never go through this method.
+func (u *UISession) AppendUser(msg config.Message) {
+	u.Append(msg)
+	if u.naming != nil {
+		u.naming.OnUserMessage()
+	}
 }
 
 func (u *UISession) destroyLastSequence() (userText string) {

@@ -61,6 +61,11 @@ func Execute(ctx context.Context, request Request) (Result, error) {
 		return Result{}, err
 	}
 
+	defer session.Close()
+	if err := session.Start(); err != nil {
+		return Result{}, fmt.Errorf("start session: %w", err)
+	}
+
 	userMsg := chat.NewUserMessage(fmt.Sprintf("msg_%d", len(session.Doc.Messages)+1), sessionRequest.Prompt)
 	userMsg.Params = map[string]string{"source": "cli"}
 	session.Append(userMsg)

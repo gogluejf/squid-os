@@ -246,7 +246,14 @@ func shouldNudgeThinkingOnlyTurn(nudged bool, m config.Message) bool {
 
 func RunLoop(ctx context.Context, s *Session, paths config.Paths, endpoints config.EndpointsConfig, checkpoint func() error) <-chan LoopEvent {
 	out := make(chan LoopEvent, 64)
+	release, err := s.retainWorker()
+	if err != nil {
+		out <- LoopEvent{Type: LoopEventError, Error: err}
+		close(out)
+		return out
+	}
 	go func() {
+		defer release()
 		defer close(out)
 		steps, toolCount := 0, 0
 		nudged := false

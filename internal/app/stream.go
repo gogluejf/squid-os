@@ -86,9 +86,51 @@ func (m *Model) setChatMode() tea.Cmd {
 	m.mode = ModeChat
 	m.turnActive = false
 	m.activeComponent = nil
+	// The save/rename prompt (if any) is dismissed along with the component.
+	// Clearing it also invalidates any in-flight suggestion via the
+	// coordinator's cancel (the prompt pointer is nil, so a late result is
+	// dropped).
+	m.naming.CancelManualNaming()
+	m.activePrompt = nil
+	m.activePromptGeneration = 0
+	// A turn is now quiescent: apply any deferred automatic-naming rename.
+	m.applyPendingAutoRename()
 	m.textarea.Focus()
 	m.refreshViewportFollowing()
 	return textarea.Blink
+}
+
+// applyPendingAutoRename applies a deferred automatic-naming rename now that the
+// turn is quiescent. It re-checks all the stale-result guards (generation,
+// session ID, original name) so a pending rename that became stale (e.g. the
+// user manually renamed or switched sessions while the result was pending) is
+// discarded rather than applied. Written only on the UI goroutine.
+func (m *Model) applyPendingAutoRename() {
+	msg := m.pendingAutoRename
+	m.pendingAutoRename = nil
+	if msg == nil {
+		return
+	}
+	// Re-check every stale-result guard before touching the tree: generation
+	// (switch/clear/manual request), session identity, and the original name
+	// (manual rename since the request was made).
+	if m.naming == nil ||
+		msg.generation != m.naming.AutomaticGeneration() ||
+		msg.sessionID != m.session.Doc.Identity.ID ||
+		msg.originalName != m.session.Doc.Config.Name ||
+		msg.name == "" {
+		return
+	}
+	// Apply the rename through the shared saveTo operation (preserves
+	// Config.Persist). saveTo mutates the shared *UISession in place.
+	destinationDir := config.RootSessionDir(m.paths, msg.name)
+	_, _ = m.saveTo(destinationDir, false)
+	// Only announce a rename that actually happened: a collision or busy
+	// tree is reported by saveTo's own notification.
+	if m.session.Doc.Config.Name == msg.name {
+		m.setNotification(ui.NotificationInfo, "session renamed to "+msg.name)
+	}
+	m.refreshViewportFollowing()
 }
 
 // sendMessage reads the textarea, adds the user turn, and starts streaming
@@ -125,7 +167,10 @@ func (m Model) sendMessage() (tea.Model, tea.Cmd) {
 		Params:      sourceParams("keyboard"),
 	}
 
-	m.session.Append(userMsg)
+	// Append through the shared admission hook (UISession.AppendUser): the
+	// naming coordinator's first-user-message capture fires here, the same
+	// way for keyboard, socket and queued-input paths.
+	m.session.AppendUser(userMsg)
 
 	if err := chat.PrepareTurn(m.session.Session); err != nil {
 		(&m).setNotification(ui.NotificationError, err.Error())
@@ -143,6 +188,12 @@ func (m Model) sendMessage() (tea.Model, tea.Cmd) {
 	// Async user-language detection (task 3.1): fire-and-forget at admission;
 	// adds no turn latency, failures leave lastUserLang intact.
 	(&m).fireUserLangDetect(text)
+
+	// Automatic smart rename (task: smart-rename): the first real user
+	// message of a new root session triggers it via the shared admission
+	// hook (UISession.AppendUser → NamingCoordinator.OnUserMessage). The
+	// socket and queued-input paths converge on the same hook; there are no
+	// per-transport triggers. Runs in the background, non-blocking.
 
 	return (&m).startStream()
 }

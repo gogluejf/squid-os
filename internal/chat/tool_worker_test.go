@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -214,7 +213,6 @@ func TestRunLoopCapturedInstructionAppendsOnce(t *testing.T) {
 func TestAuthorizationInstructionSessionSerialization(t *testing.T) {
 	dir := t.TempDir()
 	sessionDir := filepath.Join(dir, "session")
-	os.MkdirAll(sessionDir, 0755)
 
 	s := newAuthWorkerSession(t)
 	s.SessionDir = sessionDir

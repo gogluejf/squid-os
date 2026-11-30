@@ -35,11 +35,17 @@ func TestLifecycleLoadSessionHasTally(t *testing.T) {
 	s.Append(NewUserMessage("msg_1", "hello"))
 
 	// Simulate load by wrapping the doc
-	loaded, err := LoadRootSession(s.Doc, "test", config.Paths{}, runtimeconfig.Catalog{})
+	paths := config.Paths{Sessions: t.TempDir()}
+	s.Doc.Config.Name = "test"
+	if err := config.SaveSessionDoc(config.RootSessionDir(paths, "test"), s.Doc, nil); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadRootSession(s.Doc, "test", paths, runtimeconfig.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	defer loaded.Close()
 	if loaded.Doc.TokenTally == nil {
 		t.Fatal("LoadSession should have recalculated TokenTally")
 	}
@@ -189,14 +195,14 @@ func TestLifecycleFlushToolMessageUpdatesTally(t *testing.T) {
 					DurationMs int64  `json:"duration_ms,omitempty"`
 				}{Name: "read_file", Arguments: `{"path":"/file.go"}`, Tokens: 10},
 				Execution: struct {
-					Status           string             `json:"status,omitempty"`
-					Result           string             `json:"result,omitempty"`
-					Error            string             `json:"error,omitempty"`
-					Tokens           int                `json:"tokens,omitempty"`
-					DurationMs       int64              `json:"duration_ms"`
-					Files            []config.FileEntry `json:"files,omitempty"`
-					ChildSessionID   string             `json:"child_session_id,omitempty"`
-					ChildSessionName string             `json:"child_session_name,omitempty"`
+					Status           string                 `json:"status,omitempty"`
+					Result           string                 `json:"result,omitempty"`
+					Error            string                 `json:"error,omitempty"`
+					Tokens           int                    `json:"tokens,omitempty"`
+					DurationMs       int64                  `json:"duration_ms"`
+					Files            []config.FileEntry     `json:"files,omitempty"`
+					ChildSessionID   string                 `json:"child_session_id,omitempty"`
+					ChildSessionName string                 `json:"child_session_name,omitempty"`
 					Attachments      []config.AttachmentRef `json:"attachments,omitempty"`
 				}{Status: "success", Result: "file content here", Tokens: 15},
 			},
@@ -494,10 +500,16 @@ func TestLifecycleLoadRefreshesContextBeforeStream(t *testing.T) {
 	s.Append(NewUserMessage("msg_1", "hello"))
 	s.Doc.TokenTally.Context.Raw = 0
 
-	loaded, err := LoadRootSession(s.Doc, "test", config.Paths{}, runtimeconfig.Catalog{})
+	paths := config.Paths{Sessions: t.TempDir()}
+	s.Doc.Config.Name = "test"
+	if err := config.SaveSessionDoc(config.RootSessionDir(paths, "test"), s.Doc, nil); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadRootSession(s.Doc, "test", paths, runtimeconfig.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer loaded.Close()
 	if loaded.Doc.TokenTally.Context.Raw == 0 {
 		t.Fatal("loaded session should refresh context tally immediately")
 	}

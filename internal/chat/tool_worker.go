@@ -53,7 +53,14 @@ type ToolEvent struct {
 // ToolEventDone or ToolEventError.
 func StartToolExec(ctx context.Context, s *Session, opts ToolExecOptions) <-chan ToolEvent {
 	out := make(chan ToolEvent, 64)
+	release, err := s.retainWorker()
+	if err != nil {
+		out <- ToolEvent{Type: ToolEventError, Error: err}
+		close(out)
+		return out
+	}
 	go func() {
+		defer release()
 		defer close(out)
 		msgIdx := opts.MsgIdx
 		decision := opts.Decision

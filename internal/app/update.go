@@ -6,9 +6,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"squid-os/internal/chat"
+	"squid-os/internal/config"
 	"squid-os/internal/inputqueue"
 	"squid-os/internal/localinput"
 	"squid-os/internal/log"
+	"squid-os/internal/ui"
 )
 
 // handleMouseClick toggles expand/collapse of the block under the cursor.
@@ -80,6 +82,67 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.lang != "" && msg.subID >= m.langSeq {
 			m.lastUserLang = msg.lang
 		}
+		return m, nil
+
+	case manualNamingResultMsg:
+		// Fresh manual Save/Rename suggestion (task: manual naming). Apply it
+		// only if the prompt is still open for the same session, the generation
+		// matches, and the user has not edited the value yet (the prompt value
+		// equals the current session name, meaning no manual input). On failure
+		// the current name is retained and a concise notification is shown.
+		// Written only here (Update), per the Bubble Tea single-goroutine rule.
+		if m.activePrompt == nil || m.naming == nil {
+			return m, nil
+		}
+		if msg.generation != m.activePromptGeneration || msg.sessionID != m.session.Doc.Identity.ID {
+			return m, nil
+		}
+		if msg.err != nil || msg.value == "" {
+			// Suggestion failed: keep the current (editable) name, show a
+			// concise notification. The prompt stays open with the current name.
+			if m.activePrompt.Value == m.session.Doc.Config.Name {
+				(&m).setNotification(ui.NotificationInfo, "no suggestion available — using current name")
+			}
+			return m, nil
+		}
+		// Only replace the value if the user has not edited it. "Edited" is
+		// detected by the prompt value differing from the original current name.
+		if m.activePrompt.Value == m.session.Doc.Config.Name {
+			m.activePrompt.Value = msg.value
+		}
+		return m, nil
+
+	case smartRenameResultMsg:
+		// Async smart-rename result (task: automatic naming). Discard stale
+		// results: generation mismatch, wrong session ID, or the session was
+		// manually renamed since. On success, rename the session via the safe
+		// rename path. Written only here (Update), per the Bubble Tea
+		// single-goroutine rule.
+		if msg.err != nil || m.naming == nil ||
+			msg.generation != m.naming.AutomaticGeneration() ||
+			msg.sessionID != m.session.Doc.Identity.ID ||
+			msg.originalName != m.session.Doc.Config.Name {
+			return m, nil
+		}
+		if msg.name == "" {
+			return m, nil
+		}
+		// Never move a tree underneath active writers: if a turn is in flight
+		// (streaming, tool execution, or the post-tool gap), defer the rename
+		// until the turn is quiescent. The pending result is applied at the next
+		// turn boundary (setChatMode) if it is still valid.
+		if m.isBusy() {
+			m.pendingAutoRename = &msg
+			return m, nil
+		}
+		m.pendingAutoRename = nil
+		// Apply the rename through the shared saveTo operation. This validates
+		// the name, checks for collisions, and only mutates state on success.
+		// Automatic naming preserves Config.Persist (does not promote it).
+		destinationDir := config.RootSessionDir(m.paths, msg.name)
+		m, _ = m.saveTo(destinationDir, false)
+		(&m).setNotification(ui.NotificationInfo, "session renamed to "+msg.name)
+		m.refreshViewportFollowing()
 		return m, nil
 
 	case streamEventMsg:

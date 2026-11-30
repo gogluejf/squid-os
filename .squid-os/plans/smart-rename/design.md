@@ -1,5 +1,48 @@
 # Smart Rename — Reviewed Design
 
+## Next-agent handoff — start here
+
+- Base commits: `ea8e815` removes incognito; `a291d6e` contains save/persist cleanup, basic rename and this design.
+- Status as of 2026-11-30 (batch 5): the naming lifecycle is decoupled from the
+  TUI. `NamingCoordinator` (internal/app/naming_coordinator.go) owns
+  eligibility, generations, cancellation, and first-user-message capture
+  outside the Bubble Tea Model. All three input paths (keyboard, socket,
+  queued) converge on ONE shared admission hook: `UISession.AppendUser` →
+  `NamingCoordinator.OnUserMessage`. The TUI Model (smart_rename.go) is only
+  the async display/cancel/result adapter. review.md is authoritative for the
+  verified status and the corrected batch 4 mis-report. Batches 1–4 work
+  (cleanup classification, lifetime leases, SaveAs transaction, no-overwrite,
+  bounded helper, storage fixes) is preserved. No commits or pushes (awaiting
+  explicit user authorization).
+- Manual successful `saveTo` sets persist=true; automatic `saveSession` and automatic naming preserve persistence. A failed manual save must not promote persistence.
+- Keep updates short, one idea per line. No commits or pushes without fresh explicit user authorization.
+
+## Current committed-code bugs and cleanup — required work
+
+These findings concern the existing basic rename/cleanup implementation, NOT merely hypothetical bugs in future smart naming.
+
+- [x] Fix stale media paths: `InitWorkspace()` returns early for an existing workspace, so calling it after rename does not rebind it.
+- [x] Fix premature mutation: `saveTo` changes Name/Persist before filesystem operations succeed; failure must restore/retain consistent state.
+- [x] Fix first-save collisions: the missing-source branch can write into an existing destination; reject collisions before writing.
+- [x] Protect active sessions: startup cleanup must not delete a running persist=false session when another CLI process starts.
+- [x] Remove empty `if o.SaveName != "" {}` blocks in both CLI entry points.
+- [x] Update stale fork comments and CLI help claiming deletion on exit; actual cleanup policy is startup.
+- [x] Add regression tests for these fixes; retain child-session identity/plumbing, which is still needed for delegation.
+
+The additional concurrency/error-handling requirements in Safe rename operation below must also be satisfied before declaring the plan complete.
+
+## Explicit CLI naming behavior
+
+| Arguments | Behavior |
+|---|---|
+| `--session old` | Continue the existing session without renaming. |
+| `--session old --save-name new` | Rename old to new, preserve identity/history/media/children, then continue. No fork. |
+| `--session old --save-name old` | Continue in place; no directory move. |
+| `--save-name new` without `--session` | Create a new session named new; never overwrite an existing one. |
+| `--session old --no-save` | Reject, as currently specified. |
+
+Destination collisions must leave the source untouched. Explicit CLI names must not be replaced by first-message automatic naming. Cover these combinations with tests and use the same safe rename operation as the UI.
+
 ## Scope and agreed behavior
 
 Design only; implementation is not started by this document.

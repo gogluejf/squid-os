@@ -18,13 +18,13 @@ import (
 
 type RunOptions struct {
 	AgentName, SessionName, Prompt, Mode, Model, WorkingDir, AgentSystem string
-	ActiveSkill, SaveName, AuthMode                                  string
+	ActiveSkill, SaveName, AuthMode                                      string
 	MemoryNamespace, MemoryInstructions                                  string
-	Thinking                                                              *bool
+	Thinking                                                             *bool
 	ToolNames, SkillNames, CallableAgentNames                            []string
 	Limits                                                               LimitOptions
-	thinking                                                              bool
-	noSave                                                                bool
+	thinking                                                             bool
+	noSave                                                               bool
 	// Child session lineage flags (internal: set by agent delegation only)
 	ChildSessionID, ParentSessionID, RootSessionID, ParentToolCallID string
 	SessionDepth                                                     int
@@ -60,7 +60,7 @@ func (runCmd) Flags(f *pflag.FlagSet) *RunOptions {
 	f.StringSliceVar(&o.SkillNames, "skills", nil, "available skills")
 	f.StringVar(&o.ActiveSkill, "skill", "", "active skill")
 	f.StringSliceVar(&o.CallableAgentNames, "agents", nil, "callable agents")
-	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on exit)")
+	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on next startup)")
 	f.StringVar(&o.SaveName, "save-name", "", "autosaved session name")
 	f.StringVar(&o.AuthMode, "auth-mode", "", "non-interactive authorization mode")
 	f.StringVar(&o.MemoryNamespace, "memory-namespace", "", "memory namespace")
@@ -98,8 +98,6 @@ func (runCmd) Prepare(cmd *cobra.Command, o *RunOptions, args []string) error {
 	}
 	if cmd.Flags().Changed("no-save") && cmd.Flags().Changed("session") {
 		return fmt.Errorf("--no-save cannot be used with --session")
-	}
-	if o.SaveName != "" {
 	}
 	o.Limits.MaxAgentDepthSet = cmd.Flags().Changed("max-agent-depth")
 	if err := validateRunAuthMode(o.AuthMode); err != nil {
@@ -217,8 +215,18 @@ func executeRun(o *RunOptions) error {
 		return err
 	}
 
+	// Determine the active session dir before cleanup so we don't delete it.
+	activeDir := ""
+	if o.SessionName != "" {
+		activeDir = config.RootSessionDir(cfg.paths, o.SessionName)
+	}
+	if o.noSave {
+		// --no-save creates a new session, not a load of an existing one.
+		// No active dir to protect.
+	}
+
 	// Remove sessions that were created with --no-save (persist: false).
-	_, _ = config.RemoveNonPersistentSessions(cfg.paths)
+	_, _ = config.RemoveNonPersistentSessions(cfg.paths, activeDir)
 
 	if o.AgentName != "" && o.SessionName != "" {
 		return fmt.Errorf("--agent cannot be used with --session")
@@ -249,6 +257,15 @@ func executeRun(o *RunOptions) error {
 		}
 		if o.MemoryInstructions != "" {
 			return fmt.Errorf("--memory-instructions cannot be used when continuing a session")
+		}
+	}
+
+	// --save-name without --session creates a brand-new session with that name.
+	// It must never overwrite an existing session directory (including a
+	// dangling symlink). Validate the destination before resolving.
+	if o.SessionName == "" && o.SaveName != "" {
+		if err := config.ValidateNewSessionName(cfg.paths, o.SaveName); err != nil {
+			return fmt.Errorf("save-name: %w", err)
 		}
 	}
 	authMode, err := parseOptionalAuthorization(o.AuthMode)

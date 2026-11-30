@@ -24,9 +24,9 @@ const (
 type Overrides struct {
 	AgentName, Model, WorkingDir, AgentSystem, ActiveSkill string
 	AuthMode                                               config.AuthorizationMode
-	MemoryNamespace, MemoryInstructions, SaveName      string
-	Thinking                                              *bool
-	NoSave                                                bool
+	MemoryNamespace, MemoryInstructions, SaveName          string
+	Thinking                                               *bool
+	NoSave                                                 bool
 	ToolNames, SkillNames, CallableAgentNames              []string
 	MaxSteps, MaxTools, MaxToolResultTokens, MaxAgentDepth int
 	MaxAgentDepthSet                                       bool
@@ -216,11 +216,14 @@ func Resolve(in Inputs) (Resolved, error) {
 
 	switch {
 	case c.SaveName != "":
+		cfg.GeneratedName = false
 		cfg.Name = c.SaveName
 	case in.SessionName != "":
+		cfg.GeneratedName = false
 		cfg.Name = in.SessionName
 	case cfg.Name == "":
 		cfg.Name = time.Now().Format("2006-01-02_15-04-05")
+		cfg.GeneratedName = true
 	}
 	if err := config.ValidateSessionName(cfg.Name); err != nil {
 		return Resolved{}, fmt.Errorf("invalid save name: %w", err)

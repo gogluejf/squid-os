@@ -127,7 +127,10 @@ func (m Model) sendLocalSocketMessage(msg localSocketMsg) (tea.Model, tea.Cmd) {
 		InputTokens: countTokensApprox(msg.text),
 		Params:      sourceParams(msg.source),
 	}
-	m.session.Append(userMsg)
+	// Append through the shared admission hook (UISession.AppendUser) so the
+	// naming coordinator sees socket admissions exactly like keyboard and
+	// queued-input admissions — no socket-specific naming trigger.
+	m.session.AppendUser(userMsg)
 	// Mark the parked entry injected with its stable ID: the queue's job is
 	// done, the message is in history. If the send below fails (provider
 	// unconfigured), the message still stands in history — same contract as

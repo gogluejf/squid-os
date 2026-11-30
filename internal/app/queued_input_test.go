@@ -1,9 +1,11 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -17,9 +19,13 @@ import (
 
 // newQueueTestModel builds a minimal Model with a memory-only submission
 // coordinator and a live session identity. No provider, no TUI program.
+// Paths are isolated to t.TempDir so session saves create no stray session
+// directories in the package dir.
 func newQueueTestModel(t *testing.T) Model {
 	t.Helper()
-	sess := NewRootUISession(config.SessionConfig{}, config.Paths{Root: t.TempDir()}, runtimeconfig.Catalog{})
+	root := t.TempDir()
+	paths := config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
+	sess := NewRootUISession(config.SessionConfig{}, paths, runtimeconfig.Catalog{})
 	ta := textarea.New()
 	ta.SetHeight(2)
 	ta.MaxHeight = 20
@@ -28,6 +34,7 @@ func newQueueTestModel(t *testing.T) Model {
 		textarea: ta,
 		width:    80,
 		height:   24,
+		paths:    paths,
 		session:  sess,
 	}
 	m.submissions = NewSubmissionCoordinator(t.TempDir())
@@ -35,6 +42,12 @@ func newQueueTestModel(t *testing.T) Model {
 	// Voice wiring state (finding #1): allocated here so every test model has
 	// the shared pointer; fireUserLangDetect/WireVoiceSpeaking rely on it.
 	m.voiceWiring = &voiceWiringState{}
+	// Naming coordinator + shared admission hook: every interactive admission
+	// path (keyboard, socket, queued) appends through UISession.AppendUser,
+	// which calls the coordinator's OnUserMessage. setChatMode also calls
+	// naming.CancelManualNaming, so the coordinator must be non-nil.
+	m.naming = NewNamingCoordinator(&m)
+	m.session.naming = m.naming
 	return m
 }
 
@@ -299,7 +312,7 @@ func TestQueueChipRenderedFromCoordinator(t *testing.T) {
 
 func TestDiskCoordinatorWiredAtStartup(t *testing.T) {
 	root := t.TempDir()
-	paths := config.Paths{Root: root}
+	paths := config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
 	sess := NewRootUISession(config.SessionConfig{}, paths, runtimeconfig.Catalog{})
 	c := newModelSubmissionCoordinator(paths, sess)
 	defer c.Close()
@@ -370,8 +383,13 @@ func TestSessionSwitchDoesNotStaleQueueIdentity(t *testing.T) {
 	// Swap the session in place — exactly what clearSession / loadUISession do
 	// in production. The coordinator reads m.session live through its model
 	// anchor, so NO rebinding is needed; it sees the new identity on the next
-	// admission automatically.
-	m.session.Session = chat.NewRootSession(config.SessionConfig{}, config.Paths{Root: t.TempDir()}, runtimeconfig.Catalog{})
+	// admission automatically. The naming hook is rebound to the new session
+	// (production loadUISession does the same).
+	m.session.Session = chat.NewRootSession(config.SessionConfig{}, config.Paths{Root: t.TempDir(), Sessions: filepath.Join(t.TempDir(), "sessions")}, runtimeconfig.Catalog{})
+	if m.naming != nil {
+		m.naming.Invalidate()
+		m.session.naming = m.naming
+	}
 	newID := m.liveSessionID()
 	if oldID == newID {
 		t.Fatal("test setup: expected distinct session identities")
@@ -396,8 +414,15 @@ func TestSessionSwitchDoesNotStaleQueueIdentity(t *testing.T) {
 func TestQueueAfterWholeSessionReplacementOnModelCopy(t *testing.T) {
 	original := newQueueTestModel(t)
 	current := original
-	other := NewRootUISession(config.SessionConfig{}, config.Paths{Root: t.TempDir()}, runtimeconfig.Catalog{})
-	if !current.loadUISession(other.Doc, "loaded") {
+	// The session must be saved under the current model's sessions root so
+	// loadUISession can resolve it. A unique name avoids colliding with
+	// other tests that share the sessions root.
+	name := fmt.Sprintf("loaded-%d", time.Now().UnixNano())
+	other := NewRootUISession(config.SessionConfig{Name: name}, config.Paths{Root: original.paths.Root, Sessions: original.paths.Sessions}, runtimeconfig.Catalog{})
+	if err := other.Save(); err != nil {
+		t.Fatalf("save other: %v", err)
+	}
+	if !current.loadUISession(other.Doc, name) {
 		t.Fatal("load failed")
 	}
 	if current.liveSessionID() == original.liveSessionID() {

@@ -17,5 +17,8 @@
   "project_dir": "src",
   "memory_dir": "memory",
   "temp_folder": "tmp",
-  "documents_dir": "Documents/squid-os"
+  "documents_dir": "Documents/squid-os",
+  "smart_rename": {
+    "enabled": true
+  }
 }

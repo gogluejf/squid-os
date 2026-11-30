@@ -43,10 +43,14 @@ func TestLoadChildKeepsMatchingNestedDirectory(t *testing.T) {
 		Name: "child", Persist: true,
 	}, config.SessionIdentity{ID: "child", ParentID: "parent", RootID: "root", Depth: 1})
 
+	if err := config.SaveSessionDoc(childDir, doc, nil); err != nil {
+		t.Fatal(err)
+	}
 	session, err := LoadSession(doc, childDir, paths, runtimeconfig.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer session.Close()
 	if session.SessionDir != childDir {
 		t.Fatalf("child SessionDir = %q, want %q", session.SessionDir, childDir)
 	}
@@ -244,10 +248,10 @@ func TestSessionAddAttachment(t *testing.T) {
 	session.InitWorkspace()
 
 	a := media.Attachment{
-		ID:           "test-attach",
+		ID:       "test-attach",
 		FileName: "test.png",
-		MIME:         "image/png",
-		Kind:         media.KindImage,
+		MIME:     "image/png",
+		Kind:     media.KindImage,
 	}
 	session.AddAttachment(a)
 
@@ -264,9 +268,9 @@ func TestSessionGetAttachment(t *testing.T) {
 	session.InitWorkspace()
 
 	a := media.Attachment{
-		ID:           "lookup-test",
+		ID:       "lookup-test",
 		FileName: "lookup.png",
-		MIME:         "image/png",
+		MIME:     "image/png",
 	}
 	session.AddAttachment(a)
 
@@ -352,4 +356,3 @@ func TestSessionDocPreservesAttachmentsOnRoundTrip(t *testing.T) {
 		t.Fatalf("loaded attachment Kind = %q, want image", loaded.Attachments[0].Kind)
 	}
 }
-

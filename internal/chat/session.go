@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,13 +43,25 @@ type Session struct {
 	// tools fall back to their own timeouts.
 	turnCtx    context.Context
 	turnCancel context.CancelFunc
+	// Runtime lease is independent of any parent's descriptor.
+	use              *config.TreeUse
+	AutoNameEligible bool
+	// docCommitted marks that this in-memory root has written its first
+	// chat.json. A second in-memory root with the same directory must fail
+	// rather than overwrite it (first writer wins). Set under lifetimeMu.
+	docCommitted bool
+	lock         *config.SessionLock
+	closed       bool
+	lifetimeMu   sync.Mutex
 }
 
 // NewRootSession creates a root session with a canonical directory.
 func NewRootSession(cfg config.SessionConfig, paths config.Paths, catalog runtimeconfig.Catalog) *Session {
 	name := sessionName(cfg.Name)
 	id := uuid.New().String()
-	return newSessionWithIdentity(cfg, config.SessionIdentity{ID: id, RootID: id}, config.RootSessionDir(paths, name), paths, catalog)
+	s := newSessionWithIdentity(cfg, config.SessionIdentity{ID: id, RootID: id}, config.RootSessionDir(paths, name), paths, catalog)
+	s.AutoNameEligible = cfg.Name == "" || cfg.GeneratedName
+	return s
 }
 
 // NewChildSession creates a child session beneath its immediate parent.
@@ -65,6 +78,134 @@ func newSessionWithIdentity(cfg config.SessionConfig, identity config.SessionIde
 	doc := config.NewSessionDocWithIdentity(cfg, identity)
 	s := &Session{Doc: doc, Paths: paths, Catalog: catalog, SessionDir: sessionDir}
 	return initSessionMessages(s, cfg)
+}
+
+// Start protects the tree before any runtime disk access. Constructors remain
+// in-memory; production owners must Start before exposing a session to workers.
+func (s *Session) Start() error { return s.acquireLock() }
+
+func (s *Session) acquireLock() error {
+	s.lifetimeMu.Lock()
+	defer s.lifetimeMu.Unlock()
+	if s.closed {
+		return fmt.Errorf("session is closed")
+	}
+	if s.lock != nil {
+		return nil
+	}
+	rootDir := s.rootDir()
+	if rootDir == "" {
+		return fmt.Errorf("session requires root directory")
+	}
+	// Only new roots may create their root. Children must never resurrect a
+	// deleted parent tree. Empty new directories are conservatively preserved.
+	if s.Doc.Identity.Depth == 0 {
+		if err := os.MkdirAll(filepath.Dir(rootDir), 0755); err != nil {
+			return err
+		}
+		// The directory may already exist (e.g. re-opening a session by name
+		// in the same process). os.Mkdir fails on an existing directory, so
+		// verify it is a real directory and only then acquire the lease.
+		if err := os.Mkdir(rootDir, 0755); err != nil {
+			if !os.IsExist(err) {
+				return err
+			}
+			var info os.FileInfo
+			if info, err = os.Lstat(rootDir); err != nil {
+				return err
+			} else if !info.IsDir() {
+				return fmt.Errorf("session path %s is not a directory", rootDir)
+			}
+		}
+	}
+	lock, err := config.NewSessionLock(rootDir)
+	if err != nil {
+		return err
+	}
+	if err := lock.AcquireShared(); err != nil {
+		_ = lock.Close()
+		return err
+	}
+	use, err := config.OpenTreeUse(s.rootDir())
+	if err != nil {
+		lock.Close()
+		return err
+	}
+	s.use = use
+	s.lock = lock
+	return nil
+}
+
+// retainWorker protects disk-backed asynchronous work after its UI owner exits.
+// Pure in-memory sessions used by core callers have no lease to retain.
+func (s *Session) retainWorker() (func(), error) {
+	s.lifetimeMu.Lock()
+	defer s.lifetimeMu.Unlock()
+	if s.closed {
+		return nil, fmt.Errorf("session is closed")
+	}
+	if s.lock == nil {
+		return func() {}, nil
+	}
+	lock, err := config.NewSessionLock(s.rootDir())
+	if err != nil {
+		return nil, err
+	}
+	if err := lock.AcquireShared(); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	use, err := config.OpenTreeUse(s.rootDir())
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { use.Close(); _ = lock.Close() }, nil
+}
+
+// rootDir returns the directory whose tree this session's lock protects. For a
+// root session it is SessionDir itself; for a child session it is the root
+// directory, which is the parent session's directory (the child lives under
+// parentDir/agents/<child>/). The child's own directory is not the protection
+// unit — the whole root tree is.
+func (s *Session) rootDir() string {
+	if s.Doc.Identity.Depth == 0 {
+		return s.SessionDir
+	}
+	// A child lives at <parentDir>/agents/<childName>/, so the root (at depth 0)
+	// is the parent's directory. The immediate parent dir is the child's
+	// SessionDir's grandparent. For depth 1 the root is the parent dir.
+	// For deeper children we walk up: each child level adds /agents/<name>.
+	// We derive the root by climbing until we are at a path that is not under
+	// an "agents" directory of its parent.
+	dir := s.SessionDir
+	for i := 0; i < s.Doc.Identity.Depth; i++ {
+		// The child dir is <parentDir>/agents/<childName>. Its parent is
+		// <parentDir>/agents; the parent dir (one level up from agents) is
+		// the parent session's dir.
+		// But for a depth-1 child the root is the immediate parent session dir.
+		// Simplest: walk up Depth levels, each level removing /agents/<name>.
+		parent := filepath.Dir(dir)   // .../agents
+		parent = filepath.Dir(parent) // .../parent session dir (or root)
+		dir = parent
+	}
+	return dir
+}
+
+// Close releases the session's lifecycle lock. Safe to call multiple times and
+// when the lock is nil (not acquired). The lock file is left in place.
+func (s *Session) Close() {
+	s.lifetimeMu.Lock()
+	defer s.lifetimeMu.Unlock()
+	s.closed = true
+	if s.use != nil {
+		s.use.Close()
+		s.use = nil
+	}
+	if s.lock != nil {
+		_ = s.lock.Close()
+		s.lock = nil
+	}
 }
 
 func sessionName(name string) string {
@@ -132,21 +273,44 @@ func LoadSession(sd config.SessionDoc, sessionDir string, paths config.Paths, ca
 		return nil, fmt.Errorf("child session save-as is not supported: current=%q requested=%q", currentName, sd.Config.Name)
 	}
 
-	locationChanged := false
-	if isRoot && sd.Config.Name != "" && sd.Config.Name != filepath.Base(sessionDir) {
-		// Only rename if the source session actually exists on disk.
-		// This prevents renaming sessions that were created in-memory but never saved.
-		if _, err := os.Stat(sessionDir); err == nil {
-			destinationDir := config.RootSessionDir(paths, sd.Config.Name)
-			if _, err := os.Stat(destinationDir); err == nil {
-				return nil, fmt.Errorf("rename destination already exists: %s", destinationDir)
-			}
-			if err := os.Rename(sessionDir, destinationDir); err != nil {
-				return nil, fmt.Errorf("rename loaded session: %w", err)
-			}
-			sessionDir = destinationDir
-			locationChanged = true
+	// Acquire without creating the source: a removed source must not be revived.
+	s := &Session{Doc: sd, Paths: paths, Catalog: catalog, SessionDir: sessionDir}
+	lock, err := config.NewSessionLock(s.rootDir())
+	if err != nil {
+		return nil, err
+	}
+	if err := lock.AcquireShared(); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	use, err := config.OpenTreeUse(s.rootDir())
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	s.use = use
+	s.lock = lock
+	success := false
+	defer func() {
+		if !success {
+			s.Close()
 		}
+	}()
+	current, err := config.LoadSessionDoc(sessionDir)
+	if err != nil {
+		return nil, err
+	}
+	if current.Identity.ID != sd.Identity.ID || current.Identity.RootID != sd.Identity.RootID {
+		return nil, fmt.Errorf("session source changed during load")
+	}
+
+	if isRoot && sd.Config.Name != "" && sd.Config.Name != currentName {
+		requested := sd.Config.Name
+		s.Doc.Config.Name = currentName
+		if err := s.SaveAs(requested, false); err != nil {
+			return nil, err
+		}
+		sessionDir = s.SessionDir
 	}
 
 	info := config.SessionInfo{Name: filepath.Base(sessionDir)}
@@ -155,13 +319,12 @@ func LoadSession(sd config.SessionDoc, sessionDir string, paths config.Paths, ca
 			info.ModTime = t
 		}
 	}
-	s := &Session{Doc: sd, Info: info, Paths: paths, Catalog: catalog, SessionDir: sessionDir}
+	s.Info = info
+	s.SessionDir = sessionDir
 	s.InitWorkspace()
-	if locationChanged {
-		if err := s.Save(); err != nil {
-			return nil, fmt.Errorf("persist renamed session: %w", err)
-		}
-	}
+	// Hold the cross-process lifecycle lock for the session's root tree so
+	// startup cleanup cannot delete this live session while it runs.
+
 	if msgIdx, repaired := s.repairInterruptedTools(); repaired {
 		FlushToolMessage(s, msgIdx)
 		if err := s.Save(); err != nil {
@@ -169,11 +332,12 @@ func LoadSession(sd config.SessionDoc, sessionDir string, paths config.Paths, ca
 		}
 	}
 	s.RefreshTokenTally()
+	success = true
 	return s, nil
 }
 
 // LoadRootSession resolves the source root name before delegating to the generic
-// loader. LoadSession may fork the root when its configured autosave name differs.
+// loader. LoadSession may rename the root when its configured name differs.
 func LoadRootSession(sd config.SessionDoc, sourceName string, paths config.Paths, catalog runtimeconfig.Catalog) (*Session, error) {
 	return LoadSession(sd, config.RootSessionDir(paths, sourceName), paths, catalog)
 }
@@ -209,10 +373,123 @@ func (s *Session) repairInterruptedTools() (int, bool) {
 	return -1, false
 }
 
-// Save persists the session in its canonical directory.
+// Save persists the session in its canonical directory and ensures the
+// cross-process lifecycle lock is held for the session's root tree (so startup
+// cleanup cannot delete this live session). The lock is acquired lazily on the
+// first save creates the root and takes its lease before writing chat.json.
+//
+// A root whose directory already exists (another live root in the same
+// process, or a persisted session being re-opened by name) must not be
+// overwritten: the first writer wins and later saves fail. This is the
+// in-process guard for the no-overwrite policy; cross-process protection is
+// provided by the lifetime lease and the NOREPLACE rename in SaveAs.
 func (s *Session) Save() error {
+	if err := s.Start(); err != nil {
+		return err
+	}
+	s.lifetimeMu.Lock()
+	defer s.lifetimeMu.Unlock()
 	s.RefreshTokenTally()
+	if s.Doc.Identity.Depth == 0 && !s.docCommitted {
+		if _, err := os.Lstat(config.SessionFilePath(s.SessionDir)); err == nil {
+			return fmt.Errorf("session %s already exists", s.SessionDir)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat session document %s: %w", s.SessionDir, err)
+		}
+		s.docCommitted = true
+	}
 	return config.SaveSessionDoc(s.SessionDir, s.Doc, s.Doc.TokenTally)
+}
+
+// SaveAs is the root-only save/rename boundary. Independent tree users
+// (other roots, children and asynchronous workers) cause a busy error.
+func (s *Session) SaveAs(name string, promote bool) error {
+	if s.Doc.Identity.Depth != 0 || s.Doc.Identity.ParentID != "" {
+		return fmt.Errorf("cannot rename child sessions")
+	}
+	if err := config.ValidateSessionName(name); err != nil {
+		return err
+	}
+	if err := s.Start(); err != nil {
+		return err
+	}
+	s.lifetimeMu.Lock()
+	defer s.lifetimeMu.Unlock()
+	release, err := s.use.Exclusive()
+	if err != nil {
+		return err
+	}
+	defer release()
+	s.docCommitted = true
+	oldDir := s.SessionDir
+	oldName := filepath.Base(oldDir)
+	doc := s.Doc
+	doc.Config.Name = name
+	if promote {
+		doc.Config.Persist = true
+	}
+	// A rename into a brand-new directory must never overwrite an existing
+	// tree: the renameat2 NOREPLACE move is the authoritative check, but the
+	// document commit must not create or clobber a destination that
+	// appeared after the move.
+	commitCreate := false
+	if name != oldName && !s.docCommitted {
+		if _, statErr := os.Lstat(config.SessionFilePath(config.RootSessionDir(s.Paths, name))); statErr != nil {
+			commitCreate = true
+		}
+	}
+	// Stage the complete document before moving any user data.
+	stage, err := os.MkdirTemp(s.Paths.Sessions, ".rename-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := config.SaveSessionDoc(stage, doc, doc.TokenTally); err != nil {
+		return err
+	}
+	newDir, err := config.RenameSessionTree(s.Paths, oldName, name)
+	if err != nil {
+		return err
+	}
+	if err := s.commitStagedDoc(config.SessionFilePath(stage), config.SessionFilePath(newDir), commitCreate); err != nil {
+		if newDir != oldDir {
+			if _, rollbackErr := config.RenameSessionTree(s.Paths, name, oldName); rollbackErr != nil {
+				// Keep runtime paths usable even if an external destination blocks rollback.
+				s.SessionDir = newDir
+				s.Doc.Config.Name = name
+				s.lock.Rebind(newDir)
+				s.InitWorkspace()
+				recovery := filepath.Join(newDir, "rename-recovery.json")
+				_ = os.Rename(config.SessionFilePath(stage), recovery)
+				return fmt.Errorf("document commit: %v; rollback: %v; tree retained at %s, staged document at %s", err, rollbackErr, newDir, recovery)
+			}
+		}
+		return err
+	}
+	s.Doc = doc
+	s.SessionDir = newDir
+	s.docCommitted = true
+	s.lock.Rebind(newDir)
+	s.InitWorkspace()
+	s.Info.Name = name
+	s.Info.ModTime = time.Now()
+	s.AutoNameEligible = false
+	return nil
+}
+
+// commitStagedDoc moves the staged document into the target session
+// directory. When createOnly is true the destination chat.json must not
+// exist (an exclusive new-root creation); an existing file is an error, not
+// an overwrite.
+func (s *Session) commitStagedDoc(src, dst string, createOnly bool) error {
+	if createOnly {
+		if _, err := os.Lstat(dst); err == nil {
+			return fmt.Errorf("destination session document %s already exists", dst)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat destination %s: %w", dst, err)
+		}
+	}
+	return os.Rename(src, dst)
 }
 
 func (s *Session) Append(msg config.Message) {
@@ -654,16 +931,22 @@ func NewUserMessage(id, text string) config.Message {
 
 // InitWorkspace initializes the session's media workspace.
 // Always uses a persistent workspace backed by the session directory.
+// Safe to call multiple times — it rebinds the workspace if the session
+// directory has changed.
 func (s *Session) InitWorkspace() {
-	if s.Workspace != nil {
-		return
-	}
-
 	// Ensure Attachments slice is initialized so the workspace and session
 	// share the same underlying array. Appending to s.Doc.Attachments will
 	// be visible through the workspace's Registry.
 	if s.Doc.Attachments == nil {
 		s.Doc.Attachments = make([]media.Attachment, 0)
+	}
+
+	if s.Workspace != nil {
+		if ws, ok := s.Workspace.(*media.PersistentWorkspace); ok {
+			if ws.Dir() == media.NewPersistentWorkspace(s.SessionDir).Dir() {
+				return
+			}
+		}
 	}
 
 	s.Workspace = media.NewPersistentWorkspace(s.SessionDir)
@@ -755,10 +1038,6 @@ func (s *Session) attachmentByFile(fileName string) (media.Attachment, bool) {
 func (s *Session) HasAttachments() bool {
 	return len(s.Doc.Attachments) > 0
 }
-
-
-
-
 
 // resolveFileReferences scans message text for @file/path patterns and
 // @file:<url> patterns, ingests them through the workspace, and replaces

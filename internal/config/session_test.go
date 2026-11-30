@@ -106,7 +106,7 @@ func TestRemoveNonPersistentSessions(t *testing.T) {
 		t.Fatalf("save no-save: %v", err)
 	}
 
-	removed, err := RemoveNonPersistentSessions(paths)
+	removed, err := RemoveNonPersistentSessions(paths, "")
 	if err != nil {
 		t.Fatalf("RemoveNonPersistentSessions: %v", err)
 	}
@@ -123,6 +123,45 @@ func TestRemoveNonPersistentSessions(t *testing.T) {
 	// The non-persistent session should be gone.
 	if _, err := os.Stat(RootSessionDir(paths, "no-save")); !os.IsNotExist(err) {
 		t.Fatalf("no-save session should be removed, but exists")
+	}
+}
+
+func TestRemoveNonPersistentSessionsSkipsActiveSession(t *testing.T) {
+	root := t.TempDir()
+	paths := Paths{Sessions: root}
+
+	// Create a non-persistent session (persist: false) — this is the active one.
+	nonPersistCfg := SessionConfig{}
+	nonPersistCfg.Persist = false
+	activeDir := RootSessionDir(paths, "active")
+	if err := SaveSessionDoc(activeDir, NewSessionDoc(nonPersistCfg), nil); err != nil {
+		t.Fatalf("save active: %v", err)
+	}
+
+	// Create another non-persistent session that should be removed.
+	otherCfg := SessionConfig{}
+	otherCfg.Persist = false
+	if err := SaveSessionDoc(RootSessionDir(paths, "other"), NewSessionDoc(otherCfg), nil); err != nil {
+		t.Fatalf("save other: %v", err)
+	}
+
+	removed, err := RemoveNonPersistentSessions(paths, activeDir)
+	if err != nil {
+		t.Fatalf("RemoveNonPersistentSessions: %v", err)
+	}
+
+	// Only "other" should be removed, not the active session.
+	if len(removed) != 1 || removed[0] != "other" {
+		t.Fatalf("expected [other] to be removed, got %v", removed)
+	}
+
+	// The active non-persistent session should remain.
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("active session should remain: %v", err)
+	}
+	// The other non-persistent session should be gone.
+	if _, err := os.Stat(RootSessionDir(paths, "other")); !os.IsNotExist(err) {
+		t.Fatalf("other session should be removed, but exists")
 	}
 }
 
@@ -913,3 +952,112 @@ func TestLoadChildSessionDoesNotScanGlobalSessions(t *testing.T) {
 	}
 }
 
+func TestRemoveNonPersistentSessionsConservativeClassification(t *testing.T) {
+	cases := []struct {
+		name   string
+		json   string
+		remove bool
+	}{
+		{"missing_file", "", false},
+		{"missing_config", `{}`, false},
+		{"missing_persist", `{"config":{}}`, false},
+		{"null_document", `null`, false},
+		{"null_config", `{"config":null}`, false},
+		{"null_persist", `{"config":{"persist":null}}`, false},
+		{"malformed", `{"config":{"persist":false}`, false},
+		{"trailing_garbage", `{"config":{"persist":false}} junk`, false},
+		{"string", `{"config":{"persist":"false"}}`, false},
+		{"number", `{"config":{"persist":0}}`, false},
+		{"array", `{"config":{"persist":[]}}`, false},
+		{"duplicate_persist", `{"config":{"persist":true,"persist":false}}`, false},
+		{"duplicate_config", `{"config":{"persist":true},"config":{"persist":false}}`, false},
+		{"escaped_duplicate", `{"config":{"persist":true,"\u0070ersist":false}}`, false},
+		{"persistent", `{"config":{"persist":true}}`, false},
+		{"explicit_false", `{"config":{"persist": false }}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			paths := Paths{Sessions: t.TempDir()}
+			dir := RootSessionDir(paths, "candidate")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.json != "" {
+				if err := os.WriteFile(SessionFilePath(dir), []byte(tc.json), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			removed, err := RemoveNonPersistentSessions(paths, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.remove {
+				if len(removed) != 1 || removed[0] != "candidate" {
+					t.Fatalf("removed = %v", removed)
+				}
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("expected removal, stat: %v", err)
+				}
+			} else {
+				if len(removed) != 0 {
+					t.Fatalf("removed ambiguous session: %v", removed)
+				}
+				if _, err := os.Stat(dir); err != nil {
+					t.Fatal(err)
+				}
+				if tc.json != "" {
+					data, err := os.ReadFile(SessionFilePath(dir))
+					if err != nil || string(data) != tc.json {
+						t.Fatalf("document changed: %q, %v", data, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRemoveNonPersistentSessionsRechecksAfterLock(t *testing.T) {
+	paths := Paths{Sessions: t.TempDir()}
+	dir := RootSessionDir(paths, "promoted")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(SessionFilePath(dir), []byte(`{"config":{"persist":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	var opened *SessionLock
+	removed, err := removeNonPersistentSessions(paths, "", func(candidate string) (*SessionLock, error) {
+		called = true
+		if candidate != dir {
+			t.Fatalf("unexpected candidate %q", candidate)
+		}
+		// This callback runs after the initial false classification, but before
+		// acquisition of the real OS lock. No goroutines or sleeps are needed.
+		if err := os.WriteFile(SessionFilePath(dir), []byte(`{"config":{"persist":true}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		opened, err = NewSessionLock(candidate)
+		if err == nil {
+			t.Cleanup(func() { _ = opened.Close() })
+		}
+		return opened, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("pre-lock boundary not reached")
+	}
+	if len(removed) != 0 {
+		t.Fatalf("removed promoted session: %v", removed)
+	}
+	data, err := os.ReadFile(SessionFilePath(dir))
+	if err != nil || string(data) != `{"config":{"persist":true}}` {
+		t.Fatalf("promoted document not preserved: %q, %v", data, err)
+	}
+	if opened.f != nil {
+		t.Fatal("cleanup did not close lock after recheck")
+	}
+}

@@ -1,6 +1,8 @@
 package run
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -35,6 +37,9 @@ func TestBootstrapFreshRootAutosaveOffHasDirectoryButDoesNotCheckpoint(t *testin
 func TestBootstrapChildAutosaveOffHasDirectoryButDoesNotCheckpoint(t *testing.T) {
 	paths := config.Paths{Sessions: t.TempDir()}
 	parentDir := config.RootSessionDir(paths, "parent")
+	if err := os.MkdirAll(parentDir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	session, _, err := bootstrapSession(Request{
 		Session: runtimeconfig.SessionRequest{Paths: paths, Config: config.SessionConfig{Persist: false}},
 		ChildSession: &config.ChildSessionOptions{
@@ -113,6 +118,9 @@ func TestBootstrapContinuedRootRenamesToExplicitName(t *testing.T) {
 func TestBootstrapContinuedRootUsesLoadedNameDirectory(t *testing.T) {
 	paths := config.Paths{Sessions: t.TempDir()}
 	doc := config.NewSessionDoc(config.SessionConfig{Name: "continued", Persist: true})
+	if err := config.SaveSessionDoc(config.RootSessionDir(paths, "continued"), doc, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	session, _, err := bootstrapSession(Request{Session: runtimeconfig.SessionRequest{
 		Paths:           paths,
@@ -130,3 +138,20 @@ func TestBootstrapContinuedRootUsesLoadedNameDirectory(t *testing.T) {
 
 // --- Task 5.1: Attachment workspace initialization on bootstrap ---
 
+func TestExecuteFailureReleasesLifetimeLease(t *testing.T) {
+	paths := config.Paths{Sessions: t.TempDir()}
+	_, err := Execute(context.Background(), Request{Session: runtimeconfig.SessionRequest{
+		Paths: paths, Config: config.SessionConfig{Name: "failed", Inference: config.InferenceConfig{Provider: "nonexistent-test-provider"}}, Prompt: "test",
+	}})
+	if err == nil {
+		t.Fatal("expected missing provider failure")
+	}
+	lock, err := config.NewSessionLock(config.RootSessionDir(paths, "failed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := lock.Acquire(); err != nil {
+		t.Fatalf("headless failure leaked lease: %v", err)
+	}
+}

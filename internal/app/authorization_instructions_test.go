@@ -126,14 +126,14 @@ func TestHandleToolEventPlainYesNoAppendsNothing(t *testing.T) {
 // captured instruction; the boundary save that captures the instruction is
 // the TUI's post-Done autosave, which must see exactly one copy.
 func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
-	sessionDir := filepath.Join(t.TempDir(), "session")
-	os.MkdirAll(sessionDir, 0755)
-
+	root := t.TempDir()
+	paths := config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
 	s := &chat.Session{Doc: config.SessionDoc{FileState: map[string]config.FileStateEntry{}}}
 	s.Doc.Config.Tools = []string{"bash"}
 	s.Doc.Config.Persist = true
 	s.Doc.Config.Name = "session"
-	s.SessionDir = sessionDir
+	s.SessionDir = config.RootSessionDir(paths, "session")
+	s.Paths = paths
 	s.Doc.Messages = []config.Message{{
 		ID:   "msg_1",
 		Role: config.RoleAssistant,
@@ -143,9 +143,9 @@ func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
 		},
 	}}
 	m := toolEventModel(s)
-	// Point paths at a temp dir so the boundary autosave's SaveSettings
+	// Point paths at the same temp root so the boundary autosave's SaveSettings
 	// never writes settings.json into the package directory.
-	m.paths = config.Paths{Root: t.TempDir()}
+	m.paths = paths
 	// Simulate a previously persisted session so Save skips the temp-workspace
 	// migration (which would relocate the session directory).
 	s.InitWorkspace()
@@ -176,7 +176,7 @@ func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
 	}
 
 	// The persisted document must contain the instruction exactly once.
-	data, err := os.ReadFile(filepath.Join(sessionDir, "chat.json"))
+	data, err := os.ReadFile(config.SessionFilePath(s.SessionDir))
 	if err != nil {
 		t.Fatalf("read persisted session: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestAuthorizationInstructionCheckpointCapturesSingleMessage(t *testing.T) {
 		t.Fatalf("persisted session must contain the instruction exactly once, got %d", got)
 	}
 
-	loaded, err := config.LoadSessionDoc(sessionDir)
+	loaded, err := config.LoadSessionDoc(s.SessionDir)
 	if err != nil {
 		t.Fatalf("load persisted session: %v", err)
 	}

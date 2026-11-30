@@ -46,6 +46,8 @@ type Model struct {
 	// Session + TUI session state
 	session         *UISession
 	sessionSnapshot *UISession
+	// Shared across Bubble Tea model copies, including the CLI exit owner.
+	sessionOwners map[*UISession]struct{}
 
 	// Config
 	settings  config.Settings
@@ -87,6 +89,28 @@ type Model struct {
 	// written only on the UI goroutine (admission paths), no lock needed.
 	langSeq int64
 
+	// naming is the application-level naming coordinator (eligibility,
+	// generations, request capture, cancellation). It owns the shared
+	// first-user-message admission hook; the TUI Model is only the async
+	// display/cancel/result adapter. Written once in New; shared by all
+	// Model value copies.
+	naming *NamingCoordinator
+
+	// activePrompt is the open save/rename prompt (set by openSaveSessionPrompt)
+	// so a fresh suggestion result can update it without blocking the UI. It is
+	// cleared when the prompt is dismissed. activePromptGeneration /
+	// manualNamingGeneration guard against stale results overwriting newer manual
+	// input. Written only on the UI goroutine.
+	activePrompt           *component.Prompt
+	activePromptGeneration int64
+	manualNamingGeneration int64
+
+	// pendingAutoRename holds an automatic-naming rename result that arrived
+	// while a turn was in flight (busy). It is deferred and applied at the next
+	// turn boundary (setChatMode) so a tree is never moved underneath active
+	// writers, ingestion, or delegated children. Written only on the UI goroutine.
+	pendingAutoRename *smartRenameResultMsg
+
 	// langPush is the program.Send used by fireUserLangDetect to post results
 	// into the Bubble Tea loop. It lives in voiceWiring (a shared pointer) so
 	// the value copied into tea.NewProgram sees the wiring installed by
@@ -121,11 +145,12 @@ type Model struct {
 	voiceWiring *voiceWiringState
 }
 
-// voiceWiringState is the mutable, program-side voice wiring shared by
+// voiceWiringState is the mutable, program-side voice/naming wiring shared by
 // reference across every Model copy. Written once by WireVoiceSpeaking
 // (pre-Run, single goroutine) and read-only afterwards — no lock needed.
 type voiceWiringState struct {
-	langPush func(tea.Msg)
+	langPush   func(tea.Msg)
+	namingPush func(tea.Msg)
 }
 
 // StartupOptions contains resolved values for an interactive session bootstrap.
@@ -185,6 +210,11 @@ func New(options StartupOptions) (Model, error) {
 		}
 	}
 
+	if err := sess.Start(); err != nil {
+		sess.Close()
+		return Model{}, fmt.Errorf("start session: %w", err)
+	}
+
 	m := Model{
 		textarea:      ta,
 		viewport:      vp,
@@ -194,12 +224,18 @@ func New(options StartupOptions) (Model, error) {
 		paths:         paths,
 		history:       history,
 		session:       sess,
+		sessionOwners: map[*UISession]struct{}{sess: {}},
 		historyIdx:    -1,
 		allCommands:   buildCommandPickerItems(),
 		historySearch: ui.NewHistorySearchOverlay(nil),
 		notification:  notification,
 		submissions:   newModelSubmissionCoordinator(paths, sess),
 	}
+	m.naming = NewNamingCoordinator(&m)
+	// Every interactive admission path (keyboard, socket, queued) converges
+	// on the shared first-user-message hook
+	// (UISession.AppendUser → NamingCoordinator.OnUserMessage).
+	sess.naming = m.naming
 	// The voice coordinator is built lazily in WireVoiceSpeaking, once the
 	// tea program exists (the speaking hook needs it). Until then the
 	// narrator is inert: every Narrator method no-ops on a nil coord.
@@ -228,6 +264,31 @@ type voiceSpeakingMsg struct{ on bool }
 type langDetectedMsg struct {
 	subID int64
 	lang  string
+}
+
+// smartRenameResultMsg carries an async smart-rename suggestion result into
+// the Bubble Tea loop. It is posted via program.Send and applied only inside
+// Update, keeping all Model writes on the update goroutine. sessionID,
+// originalName and generation protect against stale results from session
+// switches or manual renames.
+type smartRenameResultMsg struct {
+	sessionID    string
+	originalName string
+	generation   int64
+	name         string
+	err          error
+}
+
+// manualNamingResultMsg carries a fresh manual Save/Rename suggestion into the
+// Bubble Tea loop. It is posted by the background goroutine started in
+// openSaveSessionPrompt and applied only inside Update. generation and sessionID
+// guard against stale results: the result is only applied if the prompt is still
+// open for the same session and the user has not edited the value since.
+type manualNamingResultMsg struct {
+	generation int64
+	sessionID  string
+	value      string
+	err        error
 }
 
 // fireUserLangDetect bumps the lang store's newest-submission ID and fires
@@ -283,6 +344,12 @@ func (m *Model) WireVoiceSpeaking(p *tea.Program) {
 		m.voiceWiring = &voiceWiringState{}
 	}
 	m.voiceWiring.langPush = p.Send
+	// Automatic/manual naming results post through the same program.Send
+	// channel as the voice wiring. The NamingCoordinator.push is bound to
+	// this shared pointer so the program's Model copy sees it (finding #1).
+	if m.naming != nil {
+		m.naming.SetPush(p.Send)
+	}
 }
 
 // newVoiceCoordinator builds the voice coordinator from settings. A missing
@@ -331,6 +398,30 @@ func (m *Model) setNotification(level ui.NotificationLevel, msg string) {
 
 func (m *Model) clearNotification() { m.notification = ui.Notification{} }
 
+// CloseSessions releases every UI-owned lease, including picker snapshots.
+// The ownership map is shared by all value copies of Model.
+func (m *Model) CloseSessions() {
+	for s := range m.sessionOwners {
+		s.CancelTurnCtx()
+		s.Close()
+		delete(m.sessionOwners, s)
+	}
+}
+
+func (m *Model) ownSession(s *UISession) {
+	if m.sessionOwners != nil {
+		m.sessionOwners[s] = struct{}{}
+	}
+}
+
+func (m *Model) releaseSession(s *UISession) {
+	if s != nil {
+		s.CancelTurnCtx()
+		s.Close()
+		delete(m.sessionOwners, s)
+	}
+}
+
 // quitCmd shuts down the session and quits the TUI.
 func (m *Model) quitCmd() tea.Msg {
 	// Voice: shutdown kills any in-flight speech group (process groups die
@@ -338,6 +429,9 @@ func (m *Model) quitCmd() tea.Msg {
 	m.CloseVoice()
 
 	m.closeSubmissions()
+	// Invalidate any in-flight automatic naming; the session is closing so a
+	// stale result must not apply.
+	m.naming.Invalidate()
 	return tea.Quit()
 }
 

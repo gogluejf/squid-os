@@ -15,13 +15,13 @@ import (
 
 type TUIOptions struct {
 	Prompt, SessionName, Model, WorkingDir, AgentName, AgentSystem, ActiveSkill, SaveName, AuthMode string
-	MemoryNamespace, MemoryInstructions                                                                 string
-	Thinking                                                                                              *bool
-	InputInstance                                                                                       string
-	ToolNames, SkillNames, CallableAgentNames                                                           []string
-	Limits                                                                                              LimitOptions
-	thinking                                                                                              bool
-	noSave                                                                                                bool
+	MemoryNamespace, MemoryInstructions                                                             string
+	Thinking                                                                                        *bool
+	InputInstance                                                                                   string
+	ToolNames, SkillNames, CallableAgentNames                                                       []string
+	Limits                                                                                          LimitOptions
+	thinking                                                                                        bool
+	noSave                                                                                          bool
 }
 
 type tuiCmd struct {
@@ -59,7 +59,7 @@ func (tuiCmd) Flags(f *pflag.FlagSet) *TUIOptions {
 	f.StringVar(&o.MemoryNamespace, "memory-namespace", "", "memory namespace")
 	f.StringVar(&o.MemoryInstructions, "memory-instructions", "", "memory instructions")
 	f.StringVar(&o.InputInstance, "input-instance", "", "local input gateway instance ID (socket identity)")
-	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on exit)")
+	f.BoolVar(&o.noSave, "no-save", false, "do not save this session (deleted on next startup)")
 	f.StringVar(&o.SaveName, "save-name", "", "autosaved session name")
 	f.IntVar(&o.Limits.MaxSteps, "max-steps", 0, "maximum loop steps")
 	f.IntVar(&o.Limits.MaxTools, "max-tools", 0, "maximum tool executions")
@@ -81,8 +81,6 @@ func (tuiCmd) Prepare(cmd *cobra.Command, o *TUIOptions, args []string) error {
 	}
 	if cmd.Flags().Changed("no-save") && cmd.Flags().Changed("session") {
 		return fmt.Errorf("--no-save cannot be used with --session")
-	}
-	if o.SaveName != "" {
 	}
 	o.Limits.MaxAgentDepthSet = cmd.Flags().Changed("max-agent-depth")
 	if err := validateTUIAuthMode(o.AuthMode); err != nil {
@@ -114,8 +112,16 @@ func launchTUI(opts *TUIOptions) error {
 		return err
 	}
 
+	// Determine the active session dir before cleanup so we don't delete it.
+	activeDir := ""
+	if opts.SessionName != "" {
+		activeDir = config.RootSessionDir(cfg.paths, opts.SessionName)
+	} else if cfg.settings.AutoLoadLastSession && cfg.settings.LastSessionName != "" && opts.AgentName == "" {
+		activeDir = config.RootSessionDir(cfg.paths, cfg.settings.LastSessionName)
+	}
+
 	// Remove sessions that were created with --no-save (persist: false).
-	_, _ = config.RemoveNonPersistentSessions(cfg.paths)
+	_, _ = config.RemoveNonPersistentSessions(cfg.paths, activeDir)
 
 	var existing *config.SessionDoc
 	sessionName := opts.SessionName
@@ -155,6 +161,15 @@ func launchTUI(opts *TUIOptions) error {
 			return fmt.Errorf("--memory-instructions cannot be used when continuing a session")
 		}
 	}
+
+	// --save-name without --session creates a brand-new session with that name.
+	// It must never overwrite an existing session directory (including a
+	// dangling symlink). Validate the destination before resolving.
+	if sessionName == "" && opts.SaveName != "" && existing == nil {
+		if err := config.ValidateNewSessionName(cfg.paths, opts.SaveName); err != nil {
+			return fmt.Errorf("save-name: %w", err)
+		}
+	}
 	authMode, err := parseOptionalAuthorization(opts.AuthMode)
 	if err != nil {
 		return err
@@ -185,6 +200,8 @@ func launchTUI(opts *TUIOptions) error {
 	if err != nil {
 		return fmt.Errorf("start TUI: %w", err)
 	}
+
+	defer model.CloseSessions()
 
 	// Local input gateway (design §5): private socket bridging external
 	// submissions into the shared coordinator. Published only after binding.

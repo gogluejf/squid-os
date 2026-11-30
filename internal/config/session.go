@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -65,8 +66,8 @@ type LifetimeTokenTally struct {
 // InputTokenTally breaks down input tokens by source.
 type InputTokenTally struct {
 	User            int `json:"user"`
-	Attachment      int `json:"attachment"`       // media attachment estimates on user messages (images, PDFs, etc.)
-	ToolAttachment  int `json:"tool_attachment"`  // media produced by tools (e.g. inspect_media)
+	Attachment      int `json:"attachment"`      // media attachment estimates on user messages (images, PDFs, etc.)
+	ToolAttachment  int `json:"tool_attachment"` // media produced by tools (e.g. inspect_media)
 	ToolExecution   int `json:"tool_execution"`
 	SystemPrompt    int `json:"system_prompt"`
 	ToolDefinitions int `json:"tool_definitions"`
@@ -132,26 +133,34 @@ type SessionMeta struct {
 // SessionConfig is the single runtime configuration for a session.
 // Used by runtime.Resolve, chat.NewSession, and persisted in SessionDoc.
 type SessionConfig struct {
-	Inference         InferenceConfig   `json:"inference"`
-	SystemPromptFile  string            `json:"system_prompt_file,omitempty"`
-	Target            string            `json:"target,omitempty"` // "interactive" or "autonomous"
-	AgentName         string            `json:"agent_name,omitempty"`
-	AgentSystem       string            `json:"agent_system,omitempty"`
-	ActiveSkill       string            `json:"active_skill,omitempty"`
-	AuthMode          AuthorizationMode `json:"auth_mode,omitempty"`
-	WorkingDir        string            `json:"working_dir,omitempty"`
-	Tools             []string          `json:"tools,omitempty"`
-	Skills            []CapabilityRef   `json:"skills,omitempty"`
-	Agents            []CapabilityRef   `json:"agents,omitempty"`
-	SkillPolicy       CapabilityPolicy  `json:"skill_policy"`
-	AgentPolicy       CapabilityPolicy  `json:"agent_policy"`
-	Memory            SessionMemory     `json:"memory,omitempty"`
-	Name              string            `json:"name,omitempty"`
-	Persist           bool              `json:"persist,omitempty"`
-	Limits            SessionLimits     `json:"limits,omitempty"`
-	DebugEnabled      bool              `json:"debug_enabled,omitempty"`
-	ContextCompaction bool              `json:"context_compaction"`
-	MediaModel        string            `json:"media_model,omitempty"` // provider/model for media inspection
+	GeneratedName    bool              `json:"-"`
+	Inference        InferenceConfig   `json:"inference"`
+	SystemPromptFile string            `json:"system_prompt_file,omitempty"`
+	Target           string            `json:"target,omitempty"` // "interactive" or "autonomous"
+	AgentName        string            `json:"agent_name,omitempty"`
+	AgentSystem      string            `json:"agent_system,omitempty"`
+	ActiveSkill      string            `json:"active_skill,omitempty"`
+	AuthMode         AuthorizationMode `json:"auth_mode,omitempty"`
+	WorkingDir       string            `json:"working_dir,omitempty"`
+	Tools            []string          `json:"tools,omitempty"`
+	Skills           []CapabilityRef   `json:"skills,omitempty"`
+	Agents           []CapabilityRef   `json:"agents,omitempty"`
+	SkillPolicy      CapabilityPolicy  `json:"skill_policy"`
+	AgentPolicy      CapabilityPolicy  `json:"agent_policy"`
+	Memory           SessionMemory     `json:"memory,omitempty"`
+	Name             string            `json:"name,omitempty"`
+	// Persist indicates whether the session should be saved to disk.
+	// When false, the session is transient (created with --no-save) and
+	// will be cleaned up on the next startup — unless it is actively running.
+	// The json tag has no omitempty so that the value is always written
+	// explicitly to disk. This allows isNonPersistentSession() to
+	// distinguish an explicit persist=false from a missing key (legacy
+	// sessions that never set the field). Missing key → preserve (conservative).
+	Persist           bool          `json:"persist"`
+	Limits            SessionLimits `json:"limits,omitempty"`
+	DebugEnabled      bool          `json:"debug_enabled,omitempty"`
+	ContextCompaction bool          `json:"context_compaction"`
+	MediaModel        string        `json:"media_model,omitempty"` // provider/model for media inspection
 }
 
 // PendingConfig holds desired next-state changes. Non-nil fields are pending.
@@ -353,6 +362,9 @@ func CloneSessionConfig(cfg SessionConfig) SessionConfig {
 
 // ValidateSessionName ensures the name cannot escape its parent directory via
 // path traversal or absolute paths. Only valid filesystem names are allowed.
+// It also rejects names that are not single-line or that contain control
+// characters, so a model response that contains newlines, tabs, or other
+// control bytes is never used as a filesystem path.
 func ValidateSessionName(name string) error {
 	if name == "" {
 		return fmt.Errorf("session name is empty")
@@ -369,7 +381,42 @@ func ValidateSessionName(name string) error {
 	if containsSeparator(name) {
 		return fmt.Errorf("session name must not contain path separators: %q", name)
 	}
+	if !isSingleLine(name) {
+		return fmt.Errorf("session name must be a single line: %q", name)
+	}
+	if containsControlChar(name) {
+		return fmt.Errorf("session name must not contain control characters: %q", name)
+	}
+	if len(name) > maxSessionNameLen {
+		return fmt.Errorf("session name too long (%d > %d): %q", len(name), maxSessionNameLen, name)
+	}
 	return nil
+}
+
+// maxSessionNameLen is the maximum byte length of a session name. A filesystem
+// component limit is 255 bytes on most systems, but we cap well below that to
+// avoid overly long directory names and to keep the name safe for display.
+const maxSessionNameLen = 200
+
+// isSingleLine reports whether name contains no newline or carriage return.
+func isSingleLine(name string) bool {
+	for _, r := range name {
+		if r == '\n' || r == '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+// containsControlChar reports whether name contains any ASCII control character
+// (code < 0x20 or 0x7f). Printable names are required.
+func containsControlChar(name string) bool {
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func containsDotDot(s string) bool {
@@ -433,18 +480,51 @@ func SaveSessionDoc(sessionDir string, doc SessionDoc, tally *TokenTally) error 
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return err
-	}
-	info, err := os.Stat(path)
+	f, err := os.CreateTemp(sessionDir, ".chat-*")
 	if err != nil {
 		return err
 	}
-	return os.Chtimes(filepath.Dir(path), info.ModTime(), info.ModTime())
+	defer os.Remove(f.Name())
+	if err = f.Chmod(0644); err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err == nil {
+		_ = os.Chtimes(sessionDir, info.ModTime(), info.ModTime())
+	}
+	return nil
 }
 
 // LoadSessionDoc reads a session from sessionDir/chat.json.
 func LoadSessionDoc(sessionDir string) (SessionDoc, error) {
+	// Protect even preliminary CLI/picker reads. The runtime takes its own
+	// lease and verifies the source still exists before using this document.
+	root := sessionDir
+	for filepath.Base(filepath.Dir(root)) == "agents" {
+		root = filepath.Dir(filepath.Dir(root))
+	}
+	lock, err := NewSessionLock(root)
+	if err != nil {
+		return SessionDoc{}, err
+	}
+	defer lock.Close()
+	if err := lock.AcquireShared(); err != nil {
+		return SessionDoc{}, err
+	}
+
 	if sessionDir == "" {
 		return SessionDoc{}, fmt.Errorf("session directory is required")
 	}
@@ -563,8 +643,23 @@ func ListSessions(p Paths) []SessionInfo {
 // RemoveNonPersistentSessions deletes session directories whose chat.json has
 // config.persist set to false. These are sessions created with --no-save,
 // which are intended to be transient and cleaned up on the next startup.
-// It returns the list of removed session names.
-func RemoveNonPersistentSessions(p Paths) ([]string, error) {
+//
+// Each candidate directory is protected by an exclusive cross-process lock
+// (session directory / .squid-os.lock) before deletion. A session whose lock
+// is held by another process (typically one still running) is skipped and
+// left intact. Sessions that cannot be read, are malformed, or are ambiguous
+// (e.g. missing chat.json or persist field missing in the JSON) are also
+// preserved to avoid mass-deleting real sessions.
+//
+// activeSessionDir, if non-empty, is the session currently being loaded and
+// must not be deleted. Returns the list of removed session names.
+func RemoveNonPersistentSessions(p Paths, activeSessionDir string) ([]string, error) {
+	return removeNonPersistentSessions(p, activeSessionDir, NewSessionLock)
+}
+
+// Pass the lock opener explicitly so tests can change persistence at the
+// pre-lock boundary without global hooks or timing-dependent races.
+func removeNonPersistentSessions(p Paths, activeSessionDir string, openLock func(string) (*SessionLock, error)) ([]string, error) {
 	entries, err := os.ReadDir(p.Sessions)
 	if err != nil {
 		return nil, err
@@ -576,20 +671,92 @@ func RemoveNonPersistentSessions(p Paths) ([]string, error) {
 			continue
 		}
 		dir := filepath.Join(p.Sessions, e.Name())
-		doc, err := LoadSessionDoc(dir)
-		if err != nil {
-			// Skip sessions we can't read (e.g. missing chat.json).
+		if dir == activeSessionDir {
 			continue
 		}
-		if doc.Config.Persist {
+		if !isNonPersistentSession(dir) {
+			continue
+		}
+		// Try to acquire the session lock before deleting. If another
+		// process holds it, the session is active and must not be deleted.
+		lock, err := openLock(dir)
+		if err != nil {
+			// Can't even open the lock file — skip (conservative).
+			continue
+		}
+		if err := lock.Acquire(); err != nil {
+			// Another process holds the lock — session is live.
+			_ = lock.Close()
+			continue
+		}
+		// The pre-lock classification may be stale after a concurrent save.
+		if !isNonPersistentSession(dir) {
+			_ = lock.Close()
 			continue
 		}
 		if err := os.RemoveAll(dir); err != nil {
+			_ = lock.Close()
 			return removed, fmt.Errorf("remove session %s: %w", e.Name(), err)
 		}
+		_ = lock.Close()
 		removed = append(removed, e.Name())
 	}
 
 	return removed, nil
 }
 
+// isNonPersistentSession returns true only when the session is clearly
+// non-persistent (persist is explicitly false in chat.json) AND the chat.json
+// file exists and is well-formed. This conservative check avoids deleting
+// sessions whose persist field is missing or whose document is unreadable.
+//
+// With the new encoding (no omitempty), a transient session created by the
+// runtime will have `"persist": false` in its JSON. A persistent session will
+// have `"persist": true`. Legacy sessions that were written before this
+// encoding change will be missing the key entirely; they are preserved.
+func isNonPersistentSession(dir string) bool {
+	// Read the raw JSON to check for the "persist" key explicitly.
+	data, err := os.ReadFile(SessionFilePath(dir))
+	if err != nil {
+		return false
+	}
+	raw, ok := cleanupJSONObject(data)
+	if !ok {
+		return false
+	}
+	cfg, ok := cleanupJSONObject(raw["config"])
+	return ok && bytes.Equal(bytes.TrimSpace(cfg["persist"]), []byte("false"))
+}
+
+// cleanupJSONObject rejects non-objects and duplicate keys instead of allowing
+// encoding/json's last-key-wins behavior to classify ambiguous documents.
+func cleanupJSONObject(data []byte) (map[string]json.RawMessage, bool) {
+	if !json.Valid(data) {
+		return nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	fields := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, false
+		}
+		if _, exists := fields[key]; exists {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	return fields, true
+}

@@ -54,6 +54,7 @@ const (
 	ProviderFPTCloud    = "fptcloud"
 	ProviderCloudflare  = "cloudflare"
 	ProviderLlamaCpp    = "llamacpp"
+	ProviderBasalt      = "basalt"
 	ProviderAzure       = "azure"
 	ProviderBedrock     = "bedrock"
 	ProviderVertex      = "vertex"

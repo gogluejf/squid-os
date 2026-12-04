@@ -130,6 +130,7 @@ var providerDialects = map[string]config.Dialect{
 	config.ProviderFPTCloud:    config.DialectOpenAICompatible,
 	config.ProviderCloudflare:  config.DialectOpenAICompatible,
 	config.ProviderLlamaCpp:    config.DialectOpenAICompatible,
+	config.ProviderBasalt:      config.DialectOpenAICompatible,
 }
 
 // ---------------------------------------------------------------------------

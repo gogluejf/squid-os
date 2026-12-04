@@ -38,7 +38,8 @@ exit 0
 func newVoiceTestModel(t *testing.T, enabled bool) Model {
 	t.Helper()
 	m := newQueueTestModel(t)
-	m.paths = config.Paths{Root: t.TempDir()}
+	root := t.TempDir()
+	m.paths = config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
 	sp, err := voice.NewSpeaker(voice.SpeakerOptions{CLIPath: writeFakeTTSCli(t)})
 	if err != nil {
 		t.Fatalf("NewSpeaker: %v", err)

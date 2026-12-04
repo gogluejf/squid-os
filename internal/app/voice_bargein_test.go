@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -56,7 +57,8 @@ func TestIdleSubmitCancelsSpeechBeforeNewTurn(t *testing.T) {
 	m, gid := newBargeInModel(t)
 	// sendMessage appends to history via m.paths; point it at a temp dir so
 	// no artifact lands in the package directory.
-	m.paths = config.Paths{Root: t.TempDir()}
+	root := t.TempDir()
+	m.paths = config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
 	t.Cleanup(func() { os.Remove(m.paths.HistoryFile()) })
 	m.mode = ModeChat
 	m.textarea.SetValue("new instruction")

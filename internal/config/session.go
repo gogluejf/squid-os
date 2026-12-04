@@ -438,9 +438,15 @@ func containsSeparator(s string) bool {
 }
 
 // RootSessionDir returns the filesystem directory for a root session by name.
-// Layout: sessions/<name>/
+// Layout: sessions/<name>/. An empty Sessions field falls back to
+// <Root>/sessions so a partially-initialized Paths can never resolve session
+// directories relative to the process working directory.
 func RootSessionDir(p Paths, name string) string {
-	return filepath.Join(p.Sessions, name)
+	base := p.Sessions
+	if base == "" {
+		base = filepath.Join(p.Root, "sessions")
+	}
+	return filepath.Join(base, name)
 }
 
 // ChildSessionOptions holds preallocated lineage for a delegated child session.

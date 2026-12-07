@@ -112,16 +112,23 @@ func launchTUI(opts *TUIOptions) error {
 		return err
 	}
 
-	// Determine the active session dir before cleanup so we don't delete it.
+	// Determine the active session dir (kept for the rework: the replacement
+	// pruner in .squid-os/plans/session-id-rework/design.md §5.5 needs it to
+	// protect the session being opened).
 	activeDir := ""
 	if opts.SessionName != "" {
 		activeDir = config.RootSessionDir(cfg.paths, opts.SessionName)
 	} else if cfg.settings.AutoLoadLastSession && cfg.settings.LastSessionName != "" && opts.AgentName == "" {
 		activeDir = config.RootSessionDir(cfg.paths, cfg.settings.LastSessionName)
 	}
+	_ = activeDir
 
-	// Remove sessions that were created with --no-save (persist: false).
-	_, _ = config.RemoveNonPersistentSessions(cfg.paths, activeDir)
+	// CLEANUP DISABLED (2026-12-04): the flock-probing pruner is O(sessions ×
+	// lock probes) and startup is unacceptably slow at ~2000 session dirs.
+	// Do NOT re-enable this call — the session-id rework
+	// (.squid-os/plans/session-id-rework/design.md §5.5) replaces it with a
+	// cheap stat-only rule (keep: has chat.json or .inuse; nuke: otherwise).
+	// _, _ = config.RemoveNonPersistentSessions(cfg.paths, activeDir)
 
 	var existing *config.SessionDoc
 	sessionName := opts.SessionName

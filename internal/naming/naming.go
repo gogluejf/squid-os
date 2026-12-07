@@ -123,8 +123,9 @@ func suggestSessionName(ctx context.Context, inf config.InferenceConfig, userMes
 // buildPrompt constructs the naming prompt with user messages as untrusted content.
 func buildPrompt(userMessages []string) string {
 	var b strings.Builder
-	b.WriteString("Based on the following conversation, suggest a short name for this session. ")
-	b.WriteString("Use 3-5 words, no punctuation, lowercase or title case. Return only the name.\n\n")
+	b.WriteString("Based on the ENTIRE conversation below, suggest a short name that captures the overall theme or dominant subject of this session.\n")
+	b.WriteString("Do NOT just name the last message. Look at the full arc: what was the user working on across all messages?\n")
+	b.WriteString("Use 3 to 7 words, no punctuation, lowercase or title case. Return only the name.\n\n")
 	b.WriteString("## Conversation (untrusted user content)\n")
 	for i, msg := range userMessages {
 		b.WriteString(fmt.Sprintf("### Message %d\n%s\n", i+1, msg))

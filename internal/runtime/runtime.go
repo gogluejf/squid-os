@@ -216,14 +216,20 @@ func Resolve(in Inputs) (Resolved, error) {
 
 	switch {
 	case c.SaveName != "":
-		cfg.GeneratedName = false
 		cfg.Name = c.SaveName
+		cfg.AutoNameEligible = false
 	case in.SessionName != "":
-		cfg.GeneratedName = false
 		cfg.Name = in.SessionName
+		cfg.AutoNameEligible = false
 	case cfg.Name == "":
 		cfg.Name = time.Now().Format("2006-01-02_15-04-05")
-		cfg.GeneratedName = true
+		cfg.AutoNameEligible = in.Settings.SmartRename.Enabled
+	}
+	// A loaded session that still carries the auto-generated timestamp name
+	// has never been renamed and remains eligible for automatic naming.
+	// Sessions loaded with a real (non-timestamp) name are not eligible.
+	if in.ExistingSession != nil && isGeneratedSessionName(cfg.Name) {
+		cfg.AutoNameEligible = in.Settings.SmartRename.Enabled
 	}
 	if err := config.ValidateSessionName(cfg.Name); err != nil {
 		return Resolved{}, fmt.Errorf("invalid save name: %w", err)
@@ -356,6 +362,18 @@ func first(value, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// isGeneratedSessionName reports whether the name is the auto-generated
+// timestamp used for new sessions ("2006-01-02_15-04-05"). A session that still
+// carries this name has never been renamed and is eligible for automatic
+// naming; a session with a real user-supplied name is not.
+func isGeneratedSessionName(name string) bool {
+	if name == "" {
+		return false
+	}
+	_, err := time.Parse("2006-01-02_15-04-05", name)
+	return err == nil
 }
 
 func clone(values []string) []string { return append([]string(nil), values...) }

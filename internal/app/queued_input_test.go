@@ -43,7 +43,7 @@ func newQueueTestModel(t *testing.T) Model {
 	// the shared pointer; fireUserLangDetect/WireVoiceSpeaking rely on it.
 	m.voiceWiring = &voiceWiringState{}
 	// Naming coordinator + shared admission hook: every interactive admission
-	// path (keyboard, socket, queued) appends through UISession.AppendUser,
+	// path (keyboard, socket, queued) appends through Session.Append,
 	// which calls the coordinator's OnUserMessage. setChatMode also calls
 	// naming.CancelManualNaming, so the coordinator must be non-nil.
 	m.naming = NewNamingCoordinator(&m)

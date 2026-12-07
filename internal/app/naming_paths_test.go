@@ -29,7 +29,7 @@ func namingPathTestModel(t *testing.T) Model {
 	cfg := config.SessionConfig{
 		Name:          "2026-11-30_10-17-19",
 		Persist:       true,
-		GeneratedName: true,
+		AutoNameEligible: true,
 		Inference:     config.InferenceConfig{Provider: "openai", Model: "gpt-4o"},
 	}
 	sess := NewRootUISession(cfg, paths, runtimeconfig.Catalog{})
@@ -47,6 +47,9 @@ func namingPathTestModel(t *testing.T) Model {
 	m.settings.SmartRename.Enabled = true
 	m.naming = NewNamingCoordinator(&m)
 	sess.naming = m.naming
+	sess.SetUserMessageCallback(func(s *chat.Session) {
+		m.naming.OnUserMessage(s)
+	})
 	withStartStreamStub(t)
 	return m
 }
@@ -61,7 +64,7 @@ func namingTestTextarea() (ta textarea.Model) {
 
 // TestNamingTriggersExactlyOnceAcrossAllPaths drives all three input
 // transports (keyboard Enter, socket idle delivery, queued boundary drain)
-// and proves the shared admission hook (UISession.AppendUser →
+// and proves the shared admission hook (Session.Append →
 // NamingCoordinator.OnUserMessage) fires automatic naming EXACTLY ONCE: on
 // the first user message, regardless of which transport delivered it, and
 // never again. This is the centralized common message trigger: there are no
@@ -91,7 +94,7 @@ func TestNamingTriggersExactlyOnceAcrossAllPaths(t *testing.T) {
 
 	// 2. SOCKET: a second user message via idle socket delivery must NOT
 	// re-fire (attempted already). The socket path appends through the same
-	// AppendUser hook.
+	// Append hook.
 	m2, _ := m.Update(localSocketMsg{requestID: reqIDFor(1), sessionID: m.liveSessionID(), text: "hello socket", source: "socket"})
 	m = asModel(m2)
 	assertNoAutoResult(t, ch)
@@ -181,13 +184,13 @@ func TestNamingInvalidateOnSessionSwitch(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	m.naming.SetPush(func(msg tea.Msg) { ch <- msg })
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 
 	// Persist a second session's document to disk so loadUISession (which
 	// loads from disk) succeeds.
 	doc := config.NewSessionDocWithIdentity(config.SessionConfig{
-		Name: "2026-11-30_11-17-19", Persist: true, GeneratedName: true,
+		Name: "2026-11-30_11-17-19", Persist: true, AutoNameEligible: true,
 	}, config.SessionIdentity{ID: "new-id", RootID: "new-id"})
 	if err := config.SaveSessionDoc(config.RootSessionDir(m.paths, "2026-11-30_11-17-19"), doc, doc.TokenTally); err != nil {
 		t.Fatalf("save second session doc: %v", err)
@@ -215,15 +218,15 @@ func TestNamingInvalidateOnSessionSwitch(t *testing.T) {
 }
 
 // TestNamingNoRecursionFromAppendUser proves the shared hook does not recurse:
-// AppendUser → OnUserMessage → Automatic must not re-enter AppendUser or
-// re-trigger itself. A single AppendUser with an eligible session yields
+// Append → OnUserMessage → Automatic must not re-enter Append or
+// re-trigger itself. A single Append with an eligible session yields
 // exactly one suggestion call and no unbounded recursion.
 func TestNamingNoRecursionFromAppendUser(t *testing.T) {
 	m := newNamingTestModel(t, "2026-11-30_10-17-19", true)
 	var calls int64
 	m.naming.SetSuggest(func(ctx context.Context, inf config.InferenceConfig, userMessages []string) (string, error) {
 		// If this were recursing, calls would exceed 1 for a single
-		// AppendUser. Guard with a hard cap so a true infinite loop fails
+		// Append. Guard with a hard cap so a true infinite loop fails
 		// fast instead of hanging.
 		if atomic.AddInt64(&calls, 1) > 10 {
 			t.Error("naming hook recursed beyond 10 calls for one user message")
@@ -236,7 +239,7 @@ func TestNamingNoRecursionFromAppendUser(t *testing.T) {
 	m.naming.SetPush(func(msg tea.Msg) { ch <- msg })
 
 	// One user message → exactly one suggestion call, no recursion.
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	waitForAutoResult(t, ch)
 	if got := atomic.LoadInt64(&calls); got != 1 {
 		t.Fatalf("recursion: naming fired %d times for one user message, want 1", got)
@@ -269,6 +272,6 @@ func TestNamingExplicitCLIRenameIsSeparate(t *testing.T) {
 	}
 
 	// The first user message after an explicit rename must NOT auto-name.
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	assertNoAutoResult(t, ch)
 }

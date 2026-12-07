@@ -215,18 +215,24 @@ func executeRun(o *RunOptions) error {
 		return err
 	}
 
-	// Determine the active session dir before cleanup so we don't delete it.
+	// Determine the active session dir (kept for the rework: the replacement
+	// pruner in .squid-os/plans/session-id-rework/design.md §5.5 needs it to
+	// protect the session being opened).
 	activeDir := ""
 	if o.SessionName != "" {
 		activeDir = config.RootSessionDir(cfg.paths, o.SessionName)
 	}
+	_ = activeDir
 	if o.noSave {
 		// --no-save creates a new session, not a load of an existing one.
 		// No active dir to protect.
 	}
 
-	// Remove sessions that were created with --no-save (persist: false).
-	_, _ = config.RemoveNonPersistentSessions(cfg.paths, activeDir)
+	// CLEANUP DISABLED (2026-12-04): same reason as the TUI path — flock-probe
+	// pruning is too slow at ~2000 session dirs. The session-id rework
+	// (.squid-os/plans/session-id-rework/design.md §5.5) replaces it with a
+	// stat-only rule. Do NOT re-enable without that landing.
+	// _, _ = config.RemoveNonPersistentSessions(cfg.paths, activeDir)
 
 	if o.AgentName != "" && o.SessionName != "" {
 		return fmt.Errorf("--agent cannot be used with --session")

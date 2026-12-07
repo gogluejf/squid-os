@@ -46,6 +46,8 @@ type Session struct {
 	// Runtime lease is independent of any parent's descriptor.
 	use              *config.TreeUse
 	AutoNameEligible bool
+	// onUserMessage is called when a user message is appended (for naming).
+	onUserMessage func(*Session)
 	// docCommitted marks that this in-memory root has written its first
 	// chat.json. A second in-memory root with the same directory must fail
 	// rather than overwrite it (first writer wins). Set under lifetimeMu.
@@ -60,7 +62,7 @@ func NewRootSession(cfg config.SessionConfig, paths config.Paths, catalog runtim
 	name := sessionName(cfg.Name)
 	id := uuid.New().String()
 	s := newSessionWithIdentity(cfg, config.SessionIdentity{ID: id, RootID: id}, config.RootSessionDir(paths, name), paths, catalog)
-	s.AutoNameEligible = cfg.Name == "" || cfg.GeneratedName
+	s.AutoNameEligible = cfg.AutoNameEligible
 	return s
 }
 
@@ -80,13 +82,23 @@ func newSessionWithIdentity(cfg config.SessionConfig, identity config.SessionIde
 	return initSessionMessages(s, cfg)
 }
 
-// Start protects the tree before any runtime disk access. Constructors remain
-// in-memory; production owners must Start before exposing a session to workers.
-func (s *Session) Start() error { return s.acquireLock() }
+// Start is a no-op kept for call-site compatibility. Session construction and
+// start are purely in-memory: no directory, lock file, or marker is created
+// until the first Save. This guarantees that a session which never saves
+// (e.g. a test that fails at setup) leaves zero artifacts on disk.
+func (s *Session) Start() error { return nil }
 
-func (s *Session) acquireLock() error {
+// ensureTree materializes the session's root directory and lifetime lease on
+// first use (the first Save or SaveAs). It is idempotent and creates nothing
+// for sessions that stay in memory.
+func (s *Session) ensureTree() error {
 	s.lifetimeMu.Lock()
 	defer s.lifetimeMu.Unlock()
+	return s.ensureTreeUnlocked()
+}
+
+// ensureTreeUnlocked does the tree materialization; callers hold lifetimeMu.
+func (s *Session) ensureTreeUnlocked() error {
 	if s.closed {
 		return fmt.Errorf("session is closed")
 	}
@@ -331,6 +343,11 @@ func LoadSession(sd config.SessionDoc, sessionDir string, paths config.Paths, ca
 			return nil, fmt.Errorf("persist interrupted tool recovery: %w", err)
 		}
 	}
+	// Propagate the resolved auto-name eligibility onto the session. For
+	// sessions loaded via the interactive UI (loadUISession), the runtime
+	// Resolve step sets AutoNameEligible based on the session name; for
+	// sessions loaded directly from disk it is false (not persisted).
+	s.AutoNameEligible = s.Doc.Config.AutoNameEligible
 	s.RefreshTokenTally()
 	success = true
 	return s, nil
@@ -378,21 +395,30 @@ func (s *Session) repairInterruptedTools() (int, bool) {
 // cleanup cannot delete this live session). The lock is acquired lazily on the
 // first save creates the root and takes its lease before writing chat.json.
 //
-// A root whose directory already exists (another live root in the same
-// process, or a persisted session being re-opened by name) must not be
-// overwritten: the first writer wins and later saves fail. This is the
-// in-process guard for the no-overwrite policy; cross-process protection is
-// provided by the lifetime lease and the NOREPLACE rename in SaveAs.
+// A brand-new in-memory root whose target document already exists belongs to
+// another session and must fail rather than overwrite it (first writer wins).
+// Re-saving a document that was loaded from disk — or one this process already
+// committed — always succeeds: the identity check below accepts only the same
+// document, so a foreign doc in the same directory is still rejected.
 func (s *Session) Save() error {
-	if err := s.Start(); err != nil {
-		return err
-	}
 	s.lifetimeMu.Lock()
 	defer s.lifetimeMu.Unlock()
+	if err := s.ensureTreeUnlocked(); err != nil {
+		return err
+	}
 	s.RefreshTokenTally()
 	if s.Doc.Identity.Depth == 0 && !s.docCommitted {
-		if _, err := os.Lstat(config.SessionFilePath(s.SessionDir)); err == nil {
-			return fmt.Errorf("session %s already exists", s.SessionDir)
+		path := config.SessionFilePath(s.SessionDir)
+		if _, err := os.Lstat(path); err == nil {
+			current, loadErr := config.LoadSessionDoc(s.SessionDir)
+			if loadErr == nil &&
+				current.Identity.ID == s.Doc.Identity.ID &&
+				current.Identity.RootID == s.Doc.Identity.RootID {
+				// Same document persisted earlier (crash recovery, re-open):
+				// adopt it instead of refusing to save.
+			} else {
+				return fmt.Errorf("session %s already exists", s.SessionDir)
+			}
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("stat session document %s: %w", s.SessionDir, err)
 		}
@@ -410,11 +436,11 @@ func (s *Session) SaveAs(name string, promote bool) error {
 	if err := config.ValidateSessionName(name); err != nil {
 		return err
 	}
-	if err := s.Start(); err != nil {
-		return err
-	}
 	s.lifetimeMu.Lock()
 	defer s.lifetimeMu.Unlock()
+	if err := s.ensureTreeUnlocked(); err != nil {
+		return err
+	}
 	release, err := s.use.Exclusive()
 	if err != nil {
 		return err
@@ -492,6 +518,9 @@ func (s *Session) commitStagedDoc(src, dst string, createOnly bool) error {
 	return os.Rename(src, dst)
 }
 
+// Append appends a message to the session. If msg is a user message and a
+// naming callback is set, it fires the naming hook *after* the message has
+// been appended so the coordinator can see it in the history.
 func (s *Session) Append(msg config.Message) {
 	if msg.Role == config.RoleUser {
 		msg.Text = s.resolveFileReferences(msg.Text)
@@ -499,6 +528,16 @@ func (s *Session) Append(msg config.Message) {
 	}
 	s.Doc.Messages = append(s.Doc.Messages, msg)
 	s.RefreshTokenTally()
+	if msg.Role == config.RoleUser && s.onUserMessage != nil {
+		s.onUserMessage(s)
+	}
+}
+
+// SetUserMessageCallback sets the callback to fire when a user message is appended.
+// The session is passed to the callback so it can use the exact session that fired it.
+// Used for naming coordination. Pass nil to disable.
+func (s *Session) SetUserMessageCallback(fn func(*Session)) {
+	s.onUserMessage = fn
 }
 
 // resolveAttachmentRefs returns an AttachmentRef for each attachment whose

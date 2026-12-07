@@ -168,7 +168,10 @@ func TestChildSessionSharesRootLock(t *testing.T) {
 		t.Fatalf("child rootDir = %q, want root %q", child.rootDir(), config.RootSessionDir(paths, "root"))
 	}
 	// Acquiring the child's lock should block a second process from the root.
-	child.acquireLock()
+	// Materializing the child's tree (first save) takes the root lease.
+	if err := child.ensureTree(); err != nil {
+		t.Fatalf("child ensureTree: %v", err)
+	}
 	defer child.Close()
 	out, err := runPythonLockCheck(t, config.SessionLockFile(config.RootSessionDir(paths, "root")))
 	if err != nil {
@@ -203,8 +206,8 @@ func TestLifetimeAcquisitionFailurePreventsSaveAndLoad(t *testing.T) {
 		t.Fatal("load allowed without lease")
 	}
 	s.Close()
-	if err := s.Start(); err == nil {
-		t.Fatal("closed session restarted")
+	if err := s.ensureTree(); err == nil {
+		t.Fatal("closed session materialized its tree")
 	}
 }
 
@@ -318,7 +321,7 @@ func TestSaveAsTransactionBusyAndMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := NewChildSession(config.SessionConfig{Name: "child"}, config.SessionIdentity{Depth: 1, ParentID: identity.ID}, old, paths, runtimeconfig.Catalog{})
-	if err := child.Start(); err != nil {
+	if err := child.ensureTree(); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveAs("after", true); err == nil {
@@ -360,11 +363,12 @@ func TestSaveAsCommitFailureRollsBack(t *testing.T) {
 	paths := config.Paths{Sessions: filepath.Join(t.TempDir(), "sessions")}
 	s := NewRootSession(config.SessionConfig{Name: "before"}, paths, runtimeconfig.Catalog{})
 	defer s.Close()
-	if err := s.Start(); err != nil {
+	old := config.RootSessionDir(paths, "before")
+	// Materialize the tree (dir + lease) without writing a document, then place
+	// a directory at chat.json to deterministically reject the document commit.
+	if err := s.ensureTree(); err != nil {
 		t.Fatal(err)
 	}
-	old := s.SessionDir
-	// A directory at chat.json deterministically rejects the document commit.
 	if err := os.Mkdir(config.SessionFilePath(old), 0755); err != nil {
 		t.Fatal(err)
 	}

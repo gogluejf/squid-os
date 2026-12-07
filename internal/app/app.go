@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"squid-os/internal/chat"
 	"squid-os/internal/chat/provider"
 	"squid-os/internal/config"
 	"squid-os/internal/log"
@@ -232,10 +233,19 @@ func New(options StartupOptions) (Model, error) {
 		submissions:   newModelSubmissionCoordinator(paths, sess),
 	}
 	m.naming = NewNamingCoordinator(&m)
+	// Initialize the naming coordinator's current session reference.
+	m.naming.SetCurrentSession(sess.Session)
 	// Every interactive admission path (keyboard, socket, queued) converges
 	// on the shared first-user-message hook
-	// (UISession.AppendUser → NamingCoordinator.OnUserMessage).
+	// (Session.Append → NamingCoordinator.OnUserMessage).
 	sess.naming = m.naming
+	// Wire the naming callback to the initial session so the first user
+	// message triggers automatic naming (not only after clear/load).
+	if m.naming != nil {
+		sess.SetUserMessageCallback(func(s *chat.Session) {
+			m.naming.OnUserMessage(sess.Session)
+		})
+	}
 	// The voice coordinator is built lazily in WireVoiceSpeaking, once the
 	// tea program exists (the speaking hook needs it). Until then the
 	// narrator is inert: every Narrator method no-ops on a nil coord.

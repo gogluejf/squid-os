@@ -19,6 +19,7 @@ var (
 	metricsLogger      *log.Logger
 	gitShortStatLogger *log.Logger
 	pasteLogger        *log.Logger
+	smartRenameLogger  *log.Logger
 )
 
 // maxLogSize is the threshold (in bytes) for truncating log files on boot.
@@ -41,6 +42,11 @@ func Init(paths config.Paths) {
 	gitShortStatPath := paths.Logs + "/git_shortstat.log"
 	pastePath := paths.Logs + "/paste_debug.log"
 	voicePath := paths.Logs + "/voice.log"
+	smartRenamePath := paths.Logs + "/smart_rename.log"
+	truncateIfOverLimit(smartRenamePath)
+	if f, err := os.OpenFile(smartRenamePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+		smartRenameLogger = log.New(f, "", 0)
+	}
 
 	// Cleanup massive logs on boot (if > 100MB)
 	truncateIfOverLimit(ssePath)
@@ -190,4 +196,12 @@ func LogVoice(event, format string, args ...any) {
 	case voiceQueue <- r:
 	default:
 	}
+}
+
+// LogSmartRename writes coordinator diagnostics to smart_rename.log when debug is enabled.
+func LogSmartRename(event, format string, args ...any) {
+	if !IsEnabled() || smartRenameLogger == nil {
+		return
+	}
+	smartRenameLogger.Printf("%s smart_rename.%s %s", time.Now().Format("15:04:05.000000"), event, fmt.Sprintf(format, args...))
 }

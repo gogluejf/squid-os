@@ -18,12 +18,12 @@ import (
 // newNamingTestModel builds a Model with a root session and a wired naming
 // coordinator, suitable for driving the automatic/manual naming workflow.
 // The coordinator is bound to the model and the shared admission hook
-// (UISession.AppendUser) is wired so all three input paths converge on it.
+// (Session.Append) is wired so all three input paths converge on it.
 func newNamingTestModel(t *testing.T, name string, persist bool) Model {
 	t.Helper()
 	root := t.TempDir()
 	paths := config.Paths{Root: root, Sessions: filepath.Join(root, "sessions")}
-	cfg := config.SessionConfig{Name: name, Persist: persist, GeneratedName: name == "2026-11-30_10-17-19"}
+	cfg := config.SessionConfig{Name: name, Persist: persist, AutoNameEligible: name == "2026-11-30_10-17-19"}
 	ta := textarea.New()
 	ta.SetHeight(2)
 	ta.MaxHeight = 20
@@ -37,8 +37,11 @@ func newNamingTestModel(t *testing.T, name string, persist bool) Model {
 	}
 	m.settings.SmartRename.Enabled = true
 	m.naming = NewNamingCoordinator(&m)
-	// Wire the shared admission hook so AppendUser triggers the coordinator.
+	// Wire the shared admission hook so Append triggers the coordinator.
 	m.session.naming = m.naming
+	m.session.SetUserMessageCallback(func(s *chat.Session) {
+		m.naming.OnUserMessage(s)
+	})
 	return m
 }
 
@@ -86,19 +89,19 @@ func assertNoAutoResult(t *testing.T, ch chan tea.Msg) {
 // TestAutomaticNamingFiresOnceOnFirstMessage verifies that automatic naming
 // fires exactly once for a new root session with an auto-generated name after
 // the first user message, and not on subsequent messages. Driven through the
-// shared admission hook (AppendUser), not a per-transport trigger.
+// shared admission hook (Append), not a per-transport trigger.
 func TestAutomaticNamingFiresOnceOnFirstMessage(t *testing.T) {
 	m := newNamingTestModel(t, "2026-11-30_10-17-19", true)
 	fakeSuggestName(t, &m, "suggested name")
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
 
-	// First user message → automatic naming fires (via AppendUser hook).
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello there"))
+	// First user message → automatic naming fires (via Append hook).
+	m.session.Append(chat.NewUserMessage("msg_1", "hello there"))
 	waitForAutoResult(t, ch)
 
 	// Second user message → no second fire.
-	m.session.AppendUser(chat.NewUserMessage("msg_2", "second message"))
+	m.session.Append(chat.NewUserMessage("msg_2", "second message"))
 	assertNoAutoResult(t, ch)
 }
 
@@ -109,7 +112,7 @@ func TestAutomaticNamingSkipsExplicitName(t *testing.T) {
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
 
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	assertNoAutoResult(t, ch)
 }
 
@@ -135,7 +138,7 @@ func TestAutomaticNamingSkipsChild(t *testing.T) {
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
 
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	assertNoAutoResult(t, ch)
 }
 
@@ -152,7 +155,7 @@ func TestAutomaticNamingDisabledSkips(t *testing.T) {
 		return "suggested name", nil
 	})
 
-	// Drive the coordinator DIRECTLY (bypassing the AppendUser hook): with
+	// Drive the coordinator DIRECTLY (bypassing the Append hook): with
 	// smart rename disabled, Automatic() must be a no-op — no suggestion
 	// call, no result pushed. (The hook itself is also gated on eligibility;
 	// this isolates the disabled-settings guard.)
@@ -173,7 +176,7 @@ func TestSmartRenameResultApplied(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 	res.name = "suggested name"
 
@@ -198,7 +201,7 @@ func TestSmartRenameResultStaleDiscarded(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 	res.name = "suggested name"
 	// Bump the generation so the result is stale.
@@ -221,7 +224,7 @@ func TestSmartRenameResultWrongSessionDiscarded(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 	res.name = "suggested name"
 	res.sessionID = "different-session-id"
@@ -244,7 +247,7 @@ func TestSmartRenameResultManuallyRenamedDiscarded(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 	res.name = "suggested name"
 	// Manually rename the session before the result arrives.
@@ -269,7 +272,7 @@ func TestSmartRenameResultBusyDefersRename(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 
 	// A turn is in flight: the rename must be deferred, not applied.
@@ -352,7 +355,7 @@ func TestInvalidateNamingOnSwitch(t *testing.T) {
 	}
 	ch := make(chan tea.Msg, 8)
 	pushCapture(&m, ch)
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 	res := waitForAutoResult(t, ch)
 
 	// Switch session → invalidate naming.
@@ -475,7 +478,7 @@ func TestManualPromptCancelCancelsInFlightSuggestion(t *testing.T) {
 	m := newNamingTestModel(t, "current name", false)
 	m.session.Doc.Config.Inference = config.InferenceConfig{Provider: "openai", Model: "gpt-4o"}
 	m.settings.SmartRename.Enabled = true
-	m.session.AppendUser(chat.NewUserMessage("msg_1", "hello"))
+	m.session.Append(chat.NewUserMessage("msg_1", "hello"))
 
 	var observed context.Context
 	started := make(chan struct{})

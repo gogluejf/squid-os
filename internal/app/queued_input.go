@@ -123,10 +123,10 @@ func (m *Model) drainBoundary(boundary inputqueue.Boundary) int {
 	msgIDsByRequest := make(map[string][]string, len(entries))
 	for _, e := range entries {
 		msgID := fmt.Sprintf("msg_%d", len(m.session.Doc.Messages)+1)
-		// Append through the shared admission hook (UISession.AppendUser) so the
+		// Append through the shared admission hook (Session.Append) so the
 		// naming coordinator sees queued-input admissions exactly like keyboard
 		// and socket admissions — no queue-specific naming trigger.
-		m.session.AppendUser(config.Message{
+		m.session.Append(config.Message{
 			ID:          msgID,
 			Role:        config.RoleUser,
 			CreatedAt:   time.Now(),

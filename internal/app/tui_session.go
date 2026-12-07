@@ -3,6 +3,7 @@ package app
 import (
 	tea "github.com/charmbracelet/bubbletea"
 
+	"squid-os/internal/chat"
 	"squid-os/internal/config"
 	runtimeconfig "squid-os/internal/runtime"
 	"squid-os/internal/ui"
@@ -28,12 +29,21 @@ func (m *Model) loadUISession(doc config.SessionDoc, name string) bool {
 	}
 	m.ownSession(loaded)
 	m.session = loaded
+	// Wire the naming callback to the session
+	if m.naming != nil {
+		loaded.SetUserMessageCallback(func(s *chat.Session) {
+			m.naming.OnUserMessage(loaded.Session)
+		})
+	}
 	// Voice: a session switch tears down any in-flight speech group so no
 	// audio from the old session keeps playing. (Indicator clear is task 1.6.)
 	m.narrator.cancelActive()
 	// A session switch invalidates any in-flight automatic naming for the old
 	// session; its stale result must never apply to the new one.
 	m.naming.Invalidate()
+	// Update the naming coordinator's current session reference so it doesn't
+	// use stale session data from the previous session.
+	m.naming.SetCurrentSession(loaded.Session)
 	// Rebind the shared admission hook to the new session so keyboard,
 	// socket and queued-input admissions converge on it here too.
 	loaded.naming = m.naming
@@ -133,11 +143,19 @@ func (m Model) clearSession() (Model, tea.Cmd) {
 		(&m).setNotification(ui.NotificationError, err.Error())
 		return m, nil
 	}
+	// Clear session = fresh session = eligible for auto-rename
+	sessionConfig.Config.AutoNameEligible = true
 	next := NewRootUISession(sessionConfig.Config, m.paths, sessionConfig.Catalog)
 	if err := next.Start(); err != nil {
 		next.Close()
 		m.setNotification(ui.NotificationError, "start session: "+err.Error())
 		return m, nil
+	}
+	// Wire the naming callback to the new session
+	if m.naming != nil {
+		next.SetUserMessageCallback(func(s *chat.Session) {
+			m.naming.OnUserMessage(next.Session)
+		})
 	}
 	m.releaseSession(m.session)
 	m.ownSession(next)
@@ -148,6 +166,8 @@ func (m Model) clearSession() (Model, tea.Cmd) {
 	// session's first user message can trigger it (if the name is still the
 	// auto-generated timestamp).
 	m.naming.Invalidate()
+	// Update the naming coordinator's current session reference.
+	m.naming.SetCurrentSession(next.Session)
 	// Rebind the shared admission hook to the fresh session.
 	next.naming = m.naming
 	if m.session.Doc.Config.Persist {

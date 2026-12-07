@@ -121,10 +121,16 @@ func (m *Model) applyPendingAutoRename() {
 		msg.name == "" {
 		return
 	}
+	// A same-name "rename" is a no-op move; skip it so we never force an
+	// exclusive tree lock just to save in place.
+	currentDir := config.RootSessionDir(m.paths, m.session.Doc.Config.Name)
+	if destinationDir := config.RootSessionDir(m.paths, msg.name); destinationDir == currentDir {
+		m.saveSession()
+		return
+	}
 	// Apply the rename through the shared saveTo operation (preserves
 	// Config.Persist). saveTo mutates the shared *UISession in place.
-	destinationDir := config.RootSessionDir(m.paths, msg.name)
-	_, _ = m.saveTo(destinationDir, false)
+	_, _ = m.saveTo(config.RootSessionDir(m.paths, msg.name), false)
 	// Only announce a rename that actually happened: a collision or busy
 	// tree is reported by saveTo's own notification.
 	if m.session.Doc.Config.Name == msg.name {
@@ -167,10 +173,10 @@ func (m Model) sendMessage() (tea.Model, tea.Cmd) {
 		Params:      sourceParams("keyboard"),
 	}
 
-	// Append through the shared admission hook (UISession.AppendUser): the
+	// Append through the shared admission hook (Session.Append): the
 	// naming coordinator's first-user-message capture fires here, the same
 	// way for keyboard, socket and queued-input paths.
-	m.session.AppendUser(userMsg)
+	m.session.Append(userMsg)
 
 	if err := chat.PrepareTurn(m.session.Session); err != nil {
 		(&m).setNotification(ui.NotificationError, err.Error())
@@ -191,7 +197,7 @@ func (m Model) sendMessage() (tea.Model, tea.Cmd) {
 
 	// Automatic smart rename (task: smart-rename): the first real user
 	// message of a new root session triggers it via the shared admission
-	// hook (UISession.AppendUser → NamingCoordinator.OnUserMessage). The
+	// hook (Session.Append → NamingCoordinator.OnUserMessage). The
 	// socket and queued-input paths converge on the same hook; there are no
 	// per-transport triggers. Runs in the background, non-blocking.
 

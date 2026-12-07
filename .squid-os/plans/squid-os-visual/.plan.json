@@ -1,0 +1,154 @@
+{
+  "plan_name": "squid-os-visual",
+  "title": "Squid-OS Visual Feedback Pane",
+  "why": "The agent can speak with os-voice but has no visual channel. User wants a live pane that shows what the agent is doing \u2014 progress, charts, media, diagrams \u2014 so they can stay informed while busy or working remotely on mobile. Same principle as os-voice but for the eyes.",
+  "outcomes": "A Vite-powered React pane running as a systemd user service, branded with Squid-OS design. Agent pushes JSON specs via a CLI at end of turn. Pane redraws live with animation. Mobile-accessible via LAN/Tailscale for remote use.",
+  "milestones": [
+    {
+      "number": "1",
+      "name": "Vite App + Service",
+      "pattern": [
+        "Client-server with WebSocket push"
+      ],
+      "objective": "Persistent Vite dev server running as a systemd user service, serving a React app with Squid-OS branding. Accepts JSON specs via HTTP POST, pushes updates to the pane via WebSocket.",
+      "success": "Service starts on boot, pane loads in browser, receives and renders a test JSON spec in real time.",
+      "diagram": "graph TD\\n    A[Agent CLI] --> B[Vite Server]\\n    B --> C[React Pane]\\n    C --> D[Visual Zone]\\n    C --> E[Bottom Nav Space]\\n    D --> F[Component Renderer]",
+      "tasks": []
+    },
+    {
+      "number": "2",
+      "name": "Component Catalog v1",
+      "pattern": [
+        "Declarative JSON spec with fixed primitive renderers"
+      ],
+      "objective": "Implement 9 React components that render from JSON specs: progress, status, chart, media, code, flow, timer, custom SVG, notification. Each component animates state changes natively.",
+      "success": "All 9 components render correctly from test JSON specs, animation plays on state transitions, unknown types show fallback card.",
+      "diagram": "graph TD\\n    A[JSON Spec] --> B[Renderer]\\n    B --> C[Progress]\\n    B --> D[Status]\\n    B --> E[Chart]\\n    B --> F[Media]\\n    B --> G[Code]\\n    B --> H[Flow]\\n    B --> I[Timer]\\n    B --> J[Custom SVG]\\n    B --> K[Notification]",
+      "tasks": []
+    },
+    {
+      "number": "3",
+      "name": "Agent CLI + Skill",
+      "pattern": [
+        "CLI tool with SKILL.md contract"
+      ],
+      "objective": "Build visual-show CLI that POSTs JSON specs to the Vite server. Write SKILL.md defining when and how the agent calls it (end of turn, silent skip if server down). Include reference docs for each primitive.",
+      "success": "Agent can call visual-show with valid JSON, pane updates live, skill fires reliably at end of turn, fails silently when server is offline.",
+      "diagram": "graph TD\\n    A[Agent Turn End] --> B[SKILL.md Trigger]\\n    B --> C[visual-show CLI]\\n    C --> D[POST to Server]\\n    D --> E[Vite Server]\\n    E --> F[Pane Redraw]",
+      "tasks": [
+        {
+          "number": "3.1",
+          "name": "Scaffold Vite + React app",
+          "type": "chore",
+          "what": "Initialize Vite React project with Squid-OS branding, logo from presentations/profile/assets, visual zone layout, bottom nav space reserved.",
+          "why": "Foundation for the pane \u2014 gives us the shell to render components into.",
+          "files": [
+            "+ squid-os-visual/package.json",
+            "+ squid-os-visual/vite.config.ts",
+            "+ squid-os-visual/index.html",
+            "+ squid-os-visual/src/main.tsx",
+            "+ squid-os-visual/src/App.tsx",
+            "+ squid-os-visual/src/styles.css"
+          ],
+          "snippet": [
+            "// App.tsx skeleton\\nfunction App() {\\n  return (\\n    <div class='pane'>\\n      <header class='brand'>\\n        <img src='/assets/squid-os.png' alt='Squid-OS' />\\n      </header>\\n      <main class='visual-zone'>\\n        {/* Component renders here */}\\n      </main>\\n      <footer class='nav-space'>\\n        {/* Future navigation buttons */}\\n      </footer>\\n    </div>\\n  );\\n}"
+          ],
+          "acceptance": [
+            "Vite dev server starts without errors",
+            "Squid-OS logo displays in header",
+            "Visual zone takes up main area",
+            "Bottom nav space is reserved but empty"
+          ],
+          "verify": [
+            "cd squid-os-visual && npm run dev"
+          ]
+        },
+        {
+          "number": "3.2",
+          "name": "WebSocket server + JSON POST endpoint",
+          "type": "feature",
+          "what": "Add WebSocket server to Vite config that listens for JSON POSTs and pushes specs to connected clients in real time.",
+          "why": "Enables instant pane updates when agent calls visual-show \u2014 no polling, no HMR delay.",
+          "files": [
+            "~ squid-os-visual/vite.config.ts",
+            "+ squid-os-visual/src/server.ts"
+          ],
+          "snippet": [
+            "// server.ts\\nimport { WebSocketServer } from 'ws';\\n\\nconst wss = new WebSocketServer({ port: 8765 });\\n\\nwss.on('connection', ws => {\\n  ws.on('message', data => {\\n    const spec = JSON.parse(data);\\n    // Broadcast to all clients\\n    wss.clients.forEach(client => {\\n      if (client.readyState === 1) {\\n        client.send(JSON.stringify(spec));\\n      }\\n    });\\n  });\\n});"
+          ],
+          "acceptance": [
+            "Server listens on port 8765",
+            "POST /spec with JSON body broadcasts to WebSocket clients",
+            "Connected clients receive spec within 100ms"
+          ],
+          "verify": [
+            "curl -X POST http://localhost:8765/spec -d '{\"type\":\"test\"}'"
+          ]
+        },
+        {
+          "number": "3.3",
+          "name": "Systemd user service for Vite",
+          "type": "feature",
+          "what": "Create systemd user service file that starts the Vite dev server on boot and keeps it running.",
+          "why": "Pane must be always available \u2014 user can't manually start it every session.",
+          "files": [
+            "+ squid-os-visual/squid-visual.service"
+          ],
+          "snippet": [
+            "[Unit]\\nDescription=Squid-OS Visual Pane\\nAfter=network.target\\n\\n[Service]\\nType=simple\\nWorkingDirectory=%h/src/squid-os-visual\\nExecStart=/usr/bin/npm run dev\\nRestart=on-failure\\nRestartSec=5\\n\\n[Install]\\nWantedBy=default.target"
+          ],
+          "acceptance": [
+            "Service starts Vite on boot",
+            "Service restarts on failure",
+            "systemctl --user status squid-visual shows active"
+          ],
+          "verify": [
+            "systemctl --user start squid-visual && systemctl --user status squid-visual"
+          ]
+        },
+        {
+          "number": "3.4",
+          "name": "Progress component",
+          "type": "feature",
+          "what": "Implement React component that renders plan steps with done/active/pending states and animated fill transition.",
+          "why": "Core visual for showing work progress \u2014 user sees what's done and what's next.",
+          "files": [
+            "+ squid-os-visual/src/components/Progress.tsx"
+          ],
+          "snippet": [
+            "// Progress.tsx\\ninterface Step {\\n  name: string;\\n  state: 'done' | 'active' | 'pending';\\n}\\n\\ninterface ProgressProps {\\n  title: string;\\n  steps: Step[];\\n}\\n\\nfunction Progress({ title, steps }: ProgressProps) {\\n  return (\\n    <div class='progress'>\\n      <h3>{title}</h3>\\n      <div class='steps'>\\n        {steps.map((step, i) => (\\n          <div key={i} class='step' data-state={step.state}>\\n            {step.state === 'done' ? '\u2713' : step.state === 'active' ? '\u2192' : '\u25cb'}\\n            {' '}{step.name}\\n          </div>\\n        ))}\\n      </div>\\n    </div>\\n  );\\n}"
+          ],
+          "acceptance": [
+            "Renders list of steps with correct icons",
+            "Active step has distinct styling",
+            "Transition animation plays when state changes"
+          ],
+          "verify": [
+            "npm run dev and POST test JSON"
+          ]
+        },
+        {
+          "number": "3.5",
+          "name": "Status component",
+          "type": "feature",
+          "what": "Implement React component that renders status rows with any icon (emoji, SVG, text) and label.",
+          "why": "Quick glance at system state \u2014 git, services, tests, anything with a status.",
+          "files": [
+            "+ squid-os-visual/src/components/Status.tsx"
+          ],
+          "snippet": [
+            "// Status.tsx\\ninterface StatusRow {\\n  icon: string;\\n  label: string;\\n  state?: 'ok' | 'warn' | 'error';\\n}\\n\\ninterface StatusProps {\\n  rows: StatusRow[];\\n}\\n\\nfunction Status({ rows }: StatusProps) {\\n  return (\\n    <div class='status'>\\n      {rows.map((row, i) => (\\n        <div key={i} class='row' data-state={row.state}>\\n          <span class='icon'>{row.icon}</span>\\n          <span class='label'>{row.label}</span>\\n        </div>\\n      ))}\\n    </div>\\n  );\\n}"
+          ],
+          "acceptance": [
+            "Renders rows with icons and labels",
+            "State classes apply correct colors",
+            "Supports emoji, text, or SVG icons"
+          ],
+          "verify": [
+            "POST test JSON with mixed icon types"
+          ]
+        }
+      ]
+    }
+  ]
+}

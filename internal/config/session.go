@@ -133,7 +133,7 @@ type SessionMeta struct {
 // SessionConfig is the single runtime configuration for a session.
 // Used by runtime.Resolve, chat.NewSession, and persisted in SessionDoc.
 type SessionConfig struct {
-	GeneratedName    bool              `json:"-"`
+	AutoNameEligible bool                `json:"-"` // runtime-only: true if session should be auto-renamed
 	Inference        InferenceConfig   `json:"inference"`
 	SystemPromptFile string            `json:"system_prompt_file,omitempty"`
 	Target           string            `json:"target,omitempty"` // "interactive" or "autonomous"

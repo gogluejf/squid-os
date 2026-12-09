@@ -754,6 +754,8 @@ func sourceChip(msg config.Message) string {
 		return "👄"
 	case "keyboard":
 		return "✍️"
+	case "pane":
+		return "👆"
 	case "cli":
 		return ">_"
 	default:

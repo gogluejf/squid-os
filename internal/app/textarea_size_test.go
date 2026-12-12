@@ -1,6 +1,9 @@
 package app
 
 import (
+	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 )
@@ -72,5 +75,39 @@ func TestAutoSizeTextareaKeepsBottomFollow(t *testing.T) {
 
 	if !m.viewport.AtBottom() {
 		t.Fatalf("viewport offset = %d, want bottom", m.viewport.YOffset)
+	}
+}
+
+// Inline is a high-bit style flag and must survive on 32-bit architectures.
+func TestInlineStyleFlagsAcrossArchitectures(t *testing.T) {
+	base := lipgloss.NewStyle().BorderStyle(lipgloss.RoundedBorder()).Padding(0, 1).Inline(true)
+	for _, s := range []lipgloss.Style{base, lipgloss.NewStyle().Inherit(base)} {
+		if !s.GetInline() {
+			t.Fatal("inline flag lost")
+		}
+		if got := ansi.Strip(s.Render("hello")); got != "hello" {
+			t.Fatalf("inline render = %q", got)
+		}
+		if s.Inline(false).GetInline() {
+			t.Fatal("inline flag not cleared")
+		}
+	}
+}
+
+func TestBorderedTextareaShowsTypedText(t *testing.T) {
+	ta := textarea.New()
+	ta.ShowLineNumbers = false
+	ta.Focus()
+	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
+	ta.FocusedStyle.Base = lipgloss.NewStyle().BorderStyle(lipgloss.RoundedBorder()).Padding(0, 1)
+	ta.SetWidth(60)
+	ta.SetHeight(2)
+	ta.SetValue("hello")
+	got := ansi.Strip(ta.View())
+	if !strings.Contains(got, "hello") {
+		t.Fatalf("typed text hidden: %q", got)
+	}
+	if strings.Count(got, "╭") != 1 {
+		t.Fatalf("nested borders: %q", got)
 	}
 }

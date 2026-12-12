@@ -754,7 +754,7 @@ func sourceChip(msg config.Message) string {
 		return "👄"
 	case "keyboard":
 		return "✍️"
-	case "pane":
+	case "panel", "pane": // "pane" kept for pre-rename history
 		return "👆"
 	case "cli":
 		return ">_"

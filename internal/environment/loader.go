@@ -131,6 +131,8 @@ func FormatEnvironment(env Environment) string {
 	b.WriteString("- logs: " + util.FriendlyPath(git.Decorate(env.SquidOS.LogsDir)) + "\n")
 	b.WriteString("- sys-prompts: " + util.FriendlyPath(git.Decorate(env.SquidOS.SysPromptsDir)) + "\n")
 	b.WriteString("- sessions: " + util.FriendlyPath(git.Decorate(env.SquidOS.SessionsDir)) + "\n")
+	b.WriteString("- current-session: most recently modified folder under sessions/ (use: find sessions/ -maxdepth 1 -type d | head -n1)\n")
+	b.WriteString("- session-attachments: files shared with the agent live in <session-folder>/media/\n")
 	b.WriteString("- project-dir: " + util.FriendlyPath(git.Decorate(env.SquidOS.ProjectDir)) + "\n")
 	b.WriteString("- memory: " + util.FriendlyPath(git.Decorate(env.SquidOS.MemoryDir)) + "\n")
 	b.WriteString("- temp: " + util.FriendlyPath(git.Decorate(env.SquidOS.TempFolder)) + "\n")

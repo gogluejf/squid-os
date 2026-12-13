@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Resolve symlink to find the real script location (repo root)
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "${SOURCE}" ]; do
+    DIR="$(cd "$(dirname "${SOURCE}")" && pwd)"
+    SOURCE="$(readlink "${SOURCE}")"
+    [[ ${SOURCE} != /* ]] && SOURCE="${DIR}/${SOURCE}"
+done
+cd "$(dirname "${SOURCE}")"
+
+# RPi 2 defaults: 32-bit ARM, ARMv7. Override with GOARCH/GOARM/GOOS env vars if needed.
+GOOS="${GOOS:-linux}"
+GOARCH="${GOARCH:-arm}"
+GOARM="${GOARM:-7}"
+BINARY="${BINARY:-squid-os-rpi2}"
+GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
+
+CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" GOARM="${GOARM}" go build \
+    -ldflags="-s -w -X squid-os/internal/version.GitCommit=${GIT_COMMIT}" \
+    -o "${BINARY}" .
+
+echo "Built ${BINARY} (linux/${GOARCH}${GOARM:+ v${GOARM}})"

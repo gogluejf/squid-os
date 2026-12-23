@@ -34,14 +34,39 @@ type contextRefreshMsg struct {
 	models []provider.ModelEntry
 }
 
-// waitForStreamEvent blocks on the stream channel and returns the next event as a Tea message.
+// streamBatchMsg delivers a short burst in one UI update, preserving event order.
+type streamBatchMsg []chat.StreamEvent
+
+const streamRenderInterval = 50 * time.Millisecond
+const maxStreamBatchSize = 256
+
+// waitForStreamEvent waits for the first event, then collects up to 50 ms of
+// events. Completion, errors, and channel closure flush without waiting.
 func waitForStreamEvent(ch <-chan chat.StreamEvent) tea.Cmd {
 	return func() tea.Msg {
 		event, ok := <-ch
 		if !ok {
-			return streamEventMsg(chat.StreamEvent{Done: true})
+			return streamBatchMsg{{Done: true}}
 		}
-		return streamEventMsg(event)
+		events := streamBatchMsg{event}
+		timer := time.NewTimer(streamRenderInterval)
+		defer timer.Stop()
+		for len(events) < maxStreamBatchSize {
+			last := events[len(events)-1]
+			if last.Done || last.Error != nil {
+				break
+			}
+			select {
+			case event, ok := <-ch:
+				if !ok {
+					return append(events, chat.StreamEvent{Done: true})
+				}
+				events = append(events, event)
+			case <-timer.C:
+				return events
+			}
+		}
+		return events
 	}
 }
 

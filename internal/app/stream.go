@@ -208,6 +208,24 @@ func (m Model) sendMessage() (tea.Model, tea.Cmd) {
 // from the active inference stream by delegating pure processing to chat.ProcessStreamEvent
 // and handling TUI side effects here.
 func (m Model) handleStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
+	return m.handleStreamBatch(streamBatchMsg{event})
+}
+
+// Apply every event, but rebuild the viewport only once per batch. Terminal
+// events use the existing completion/error paths and their commands.
+func (m Model) handleStreamBatch(events streamBatchMsg) (tea.Model, tea.Cmd) {
+	for _, event := range events {
+		updated, cmd := m.applyStreamEvent(event)
+		if event.Done || event.Error != nil {
+			return updated, cmd
+		}
+		m = updated.(Model)
+	}
+	m.refreshViewportFollowing()
+	return m, waitForStreamEvent(m.session.UIStream.Ch)
+}
+
+func (m Model) applyStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
 	result := chat.ProcessStreamEvent(m.session.Session, event)
 
 	switch result.Action {
@@ -318,8 +336,7 @@ func (m Model) handleStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
 		}
 
 		if event.ToolCallDelta != "" {
-			m.refreshViewportFollowing()
-			return m, waitForStreamEvent(m.session.UIStream.Ch)
+			return m, nil
 		}
 		// Voice: feed the rendered text delta into the chunker NOW so the
 		// first sentence speaks while later sentences are still generating.
@@ -337,13 +354,10 @@ func (m Model) handleStreamEvent(event chat.StreamEvent) (tea.Model, tea.Cmd) {
 			(&m).speakAlertEvent(voice.ThinkingStart, "")
 		}
 		m.session.UIStream.TokenCount++
-		if m.session.UIStream.TokenCount%3 == 0 {
-			m.refreshViewportFollowing()
-		}
-		return m, waitForStreamEvent(m.session.UIStream.Ch)
+		return m, nil
 	}
 
-	return m, waitForStreamEvent(m.session.UIStream.Ch)
+	return m, nil
 }
 
 // resumeToolExecution starts tool execution in a background worker and returns

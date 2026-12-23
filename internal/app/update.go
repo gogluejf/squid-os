@@ -145,6 +145,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshViewportFollowing()
 		return m, nil
 
+	case streamBatchMsg:
+		return m.handleStreamBatch(msg)
+
 	case streamEventMsg:
 		return m.handleStreamEvent(chat.StreamEvent(msg))
 

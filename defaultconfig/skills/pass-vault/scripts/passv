@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# passv — transparent wrapper around `pass` that ALWAYS logs to pass_log.py.
+#
+# Contract: behaves EXACTLY like `pass`. Same subcommands, flags, stdout,
+# stderr, and exit code. The ONLY difference: after invoking real pass it
+# appends one access record to the pass-vault session log. You never call
+# `pass` directly in this skill — you call `passv`.
+#
+# Usage:  passv <pass-args...>
+# Session: set PASSV_SESSION for the current chat session, e.g.
+#          PASSV_SESSION="2026-09-24_email-check" passv show github/token
+#          If unset, falls back to "manual-<YYYYMMDD-HHMM>".
+#
+# Logging is best-effort: a logging failure NEVER changes pass's exit code
+# or output. Real pass is resolved by absolute path so we never recurse.
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOGGER="$SCRIPT_DIR/pass_log.py"
+
+# Resolve the REAL pass binary without hitting this wrapper (we are named
+# passv, but guard against a `pass` that is itself a wrapper).
+REAL_PASS="${PASSV_REAL_PASS:-}"
+if [[ -z "$REAL_PASS" ]]; then
+  for cand in /usr/bin/pass /usr/local/bin/pass "$(command -v pass || true)"; do
+    [[ -x "$cand" ]] && { REAL_PASS="$cand"; break; }
+  done
+fi
+if [[ -z "$REAL_PASS" || ! -x "$REAL_PASS" ]]; then
+  echo "passv: could not locate a real 'pass' binary" >&2
+  exit 127
+fi
+
+# --- parse args to derive (action, entry) for the log ----------------------
+ACTION=""
+ENTRY="__store__"
+
+args=("$@")
+# first non-flag token is the subcommand
+cmd=""
+for a in "${args[@]:-}"; do
+  if [[ "$a" != -* ]]; then cmd="$a"; break; fi
+done
+
+case "$cmd" in
+  show|cat|insert|ls|list|find|mv|move|rm|remove|edit|generate|otp)
+    ACTION="$cmd"
+    ;;
+  *)
+    # unknown / no subcommand (e.g. bare `pass`, `pass init`, `pass version`)
+    ACTION="ls"
+    ;;
+esac
+
+# Normalize action to the logger's vocabulary {show,insert,rm,ls}
+case "$ACTION" in
+  cat)            ACTION="show" ;;
+  list|find)      ACTION="ls"   ;;
+  mv|move)        ACTION="ls"   ;;
+  edit|generate|otp) ACTION="ls" ;;
+esac
+
+# Extract the entry name: first positional arg that is not a flag and is not
+# the subcommand itself. For `insert`/`show`/`rm`/`mv` this is the path.
+pos=()
+skip_next=0
+i=0
+while (( i < ${#args[@]} )); do
+  a="${args[$i]}"
+  if (( skip_next )); then skip_next=0; ((i++)); continue; fi
+  case "$a" in
+    -m|-f|-p|-s|--force|--multiline|--clip|--qrcode)
+      # -m/-f take no value in our usage; -p/-s do
+      case "$a" in
+        -p|-s|--clip|--qrcode) skip_next=1 ;;
+      esac
+      ;;
+    --*) : ;;
+    -*)  : ;;
+    *)
+      if [[ "$a" != "$cmd" ]]; then pos+=("$a"); fi
+      ;;
+  esac
+  ((i++))
+done
+
+if (( ${#pos[@]} > 0 )); then
+  ENTRY="${pos[0]#__store__}"
+  ENTRY="${pos[0]}"
+fi
+
+# --- run real pass, capture streams + exit code ---------------------------
+"$REAL_PASS" "$@"
+rc=$?
+
+# --- log (best-effort) -----------------------------------------------------
+session="${PASSV_SESSION:-}"
+if [[ -z "$session" ]]; then
+  session="manual-$(date +%Y%m%d-%H%M)"
+fi
+
+note=""
+if (( rc != 0 )); then note="failed:exit-$rc"; fi
+
+python3 "$LOGGER" log \
+  --session "$session" \
+  --action "$ACTION" \
+  --entry "$ENTRY" \
+  ${note:+--note "$note"} >/dev/null 2>&1 || true
+
+exit "$rc"

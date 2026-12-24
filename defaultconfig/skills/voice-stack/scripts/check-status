@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# check-status — neat table of the squid-stack voice services.
+#
+# Usage:
+#   check-status            # all known voice-stack services
+#   check-status <svc...>   # only the named services (with or without .service)
+#
+# Exit code: 0 if every listed service is active(running), 1 otherwise.
+
+set -u
+
+SERVICES=(hex hex-enter opencode-serve squid-sponge squid-tray squid-tts squid-voice-gateway)
+
+if [[ $# -gt 0 ]]; then
+  SERVICES=()
+  for s in "$@"; do
+    s="${s%.service}"
+    SERVICES+=("$s")
+  done
+fi
+
+# -- gather data -----------------------------------------------------------
+declare -A STATE UPTIME PID ENABLED
+for svc in "${SERVICES[@]}"; do
+  line="$(systemctl --user show "$svc.service" \
+    --property=ActiveState,MainPID,LoadState 2>/dev/null | tr '\n' ' ')"
+  state="$(echo "$line" | sed -n 's/.*ActiveState=\([^ ]*\).*/\1/p')"
+  pid="$(echo "$line" | sed -n 's/.*MainPID=\([0-9]*\).*/\1/p')"
+  enabled="$(systemctl --user is-enabled "$svc.service" 2>/dev/null | head -1)"
+  [[ -n "$enabled" ]] || enabled="unknown"
+  STATE["$svc"]="${state:-unknown}"
+  PID["$svc"]="${pid:-0}"
+  ENABLED["$svc"]="$enabled"
+  if [[ "${STATE[$svc]}" == "active" && "${PID[$svc]}" != "0" ]]; then
+    since="$(systemctl --user status "$svc.service" --no-pager -n 0 2>/dev/null \
+      | grep -oP 'since .*? ago' | head -1 | sed 's/^since //; s/^[A-Z][a-z][a-z] [0-9-]* [0-9:]* [A-Z]*;//')"
+    UPTIME["$svc"]="${since:-—}"
+  else
+    UPTIME["$svc"]="—"
+  fi
+done
+
+# -- render ----------------------------------------------------------------
+printf "%-24s %-10s %-8s %-10s %s\n" "SERVICE" "STATE" "ENABLED" "UPTIME" "PID"
+printf '%s\n' "──────────────────────────────────────────────────────────────────"
+rc=0
+for svc in "${SERVICES[@]}"; do
+  st="${STATE[$svc]}"
+  en="${ENABLED[$svc]}"
+  case "$st" in
+    active)   icon="✅"; label="running" ;;
+    inactive) icon="⬜"; label="stopped"; rc=1 ;;
+    failed)   icon="❌"; label="failed";  rc=1 ;;
+    *)        icon="❓"; label="$st";    rc=1 ;;
+  esac
+  # running but not enabled at boot → warning, not failure (exit code stays 0)
+  if [[ "$st" == "active" && "$en" != "enabled" ]]; then
+    icon="⚠️"
+  fi
+  printf "%-24s %s %-8s %-10s %s\n" "$svc" "$icon $label" "$en" "${UPTIME[$svc]}" "${PID[$svc]}"
+done
+
+# -- functional health checks ----------------------------------------------
+# The table above only shows systemd service state. These checks catch
+# the two silent failures that make the voice stack "look green but not work":
+#   1. Hex listener dead (no X11 at boot → can't show overlay/hotkey UI)
+#   2. Default microphone muted at the system level (records digital silence)
+printf '\n'
+printf '%s\n' "── functional checks ──────────────────────────────────────────"
+
+# Check 1: Hex listener reachable
+hex_listener="$(hex status 2>/dev/null | grep -i 'Listener' | head -1)"
+if echo "$hex_listener" | grep -qi 'running'; then
+  printf '%s\n' "  ✅ Hex listener: $(echo "$hex_listener" | sed 's/.*Listener[[:space:]]*//')"
+elif echo "$hex_listener" | grep -qi 'waiting\|not listening\|disabled'; then
+  printf '%s\n' "  ❌ Hex listener: $(echo "$hex_listener" | sed 's/.*Listener[[:space:]]*//')"
+  printf '%s\n' "     → restart: systemctl --user restart hex.service"
+  rc=1
+else
+  printf '%s\n' "  ❓ Hex listener: unknown (hex status failed?)"
+fi
+
+# Check 2: Default microphone not muted
+default_src="$(pactl get-default-source 2>/dev/null)"
+if [[ -n "$default_src" ]]; then
+  src_mute="$(pactl list sources 2>/dev/null | awk -v name="$default_src" '
+    $0 ~ "Name: "name {found=1} found && /Mute:/ {print $2; exit}')"
+  if [[ "$src_mute" == "no" ]]; then
+    printf '%s\n' "  ✅ Default mic unmuted: $default_src"
+  elif [[ "$src_mute" == "yes" ]]; then
+    printf '%s\n' "  ❌ Default mic MUTED: $default_src"
+    printf '%s\n' "     → unmute: pactl set-source-mute '$default_src' 0"
+    rc=1
+  else
+    printf '%s\n' "  ❓ Default mic state unknown"
+  fi
+else
+  printf '%s\n' "  ❓ No default source found (pactl get-default-source failed)"
+fi
+
+exit $rc

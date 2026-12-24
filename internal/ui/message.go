@@ -750,7 +750,9 @@ func sourceChipStyle(src string) lipgloss.Style {
 func sourceChip(msg config.Message) string {
 	src := msg.Params["source"]
 	switch src {
-	case "squid-sponge", "hex-sponge", "voice":
+	case "voice":
+		return "👄"
+	case "squid-sponge", "hex-sponge": // legacy pre-voice-core labels
 		return "👄"
 	case "keyboard":
 		return "✍️"

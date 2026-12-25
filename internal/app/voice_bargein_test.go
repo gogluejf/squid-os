@@ -121,7 +121,7 @@ func TestSocketBusyAdmissionCancelsSpeechAtAdmission(t *testing.T) {
 
 	reply := make(chan localinput.ReceiptInfo, 1)
 	req := inputqueue.AdmissionRequest{
-		RequestID: reqIDFor(1), SessionID: m.liveSessionID(), Source: "squid-sponge", Text: "busy voice note", Boundary: inputqueue.BoundaryStep,
+		RequestID: reqIDFor(1), SessionID: m.liveSessionID(), Source: "voice", Text: "busy voice note", Boundary: inputqueue.BoundaryStep,
 	}
 	updated, _ := m.Update(localAdmissionMsg{req: req, reply: reply})
 	m2 := updated.(Model)
@@ -150,7 +150,7 @@ func TestSocketIdleDeliveryCancelsSpeechAtAdmission(t *testing.T) {
 
 	reply := make(chan localinput.ReceiptInfo, 1)
 	req := inputqueue.AdmissionRequest{
-		RequestID: reqIDFor(2), SessionID: m.liveSessionID(), Source: "squid-sponge", Text: "idle voice note", Boundary: inputqueue.BoundaryStep,
+		RequestID: reqIDFor(2), SessionID: m.liveSessionID(), Source: "voice", Text: "idle voice note", Boundary: inputqueue.BoundaryStep,
 	}
 	updated, _ := m.Update(localAdmissionMsg{req: req, reply: reply})
 	m2 := updated.(*Model)

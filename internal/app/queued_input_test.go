@@ -212,7 +212,7 @@ func TestSocketIdleArrivalSendsImmediately(t *testing.T) {
 
 	// IDLE: admission must push a localSocketMsg for immediate delivery.
 	res := m.submissions.AdmitSubmission(inputqueue.AdmissionRequest{
-		RequestID: "99999999-aaaa-bbbb-cccc-999999999999", SessionID: m.liveSessionID(), Source: "squid-sponge", Text: "idle voice note", Boundary: inputqueue.BoundaryStep,
+		RequestID: "99999999-aaaa-bbbb-cccc-999999999999", SessionID: m.liveSessionID(), Source: "voice", Text: "idle voice note", Boundary: inputqueue.BoundaryStep,
 	}, m.liveSessionID())
 	if !res.OK {
 		t.Fatal(res)
@@ -255,7 +255,7 @@ func TestSocketBusyArrivalParksForBoundary(t *testing.T) {
 		t.Fatal("precondition: model must be busy")
 	}
 	res := m.submissions.AdmitSubmission(inputqueue.AdmissionRequest{
-		RequestID: "aaaaaaaa-aaaa-bbbb-cccc-aaaaaaaaaaaa", SessionID: m.liveSessionID(), Source: "squid-sponge", Text: "busy voice note", Boundary: inputqueue.BoundaryStep,
+		RequestID: "aaaaaaaa-aaaa-bbbb-cccc-aaaaaaaaaaaa", SessionID: m.liveSessionID(), Source: "voice", Text: "busy voice note", Boundary: inputqueue.BoundaryStep,
 	}, m.liveSessionID())
 	if !res.OK {
 		t.Fatal(res)
@@ -279,7 +279,7 @@ func TestRemoteStyleAdmissionPreservesTypedDraft(t *testing.T) {
 
 	// A socket-style admission arrives via the same coordinator entry point.
 	res := m.submissions.AdmitSubmission(inputqueue.AdmissionRequest{
-		RequestID: "33333333-aaaa-bbbb-cccc-333333333333", SessionID: m.liveSessionID(), Source: "squid-sponge", Text: "voice note", Boundary: inputqueue.BoundaryStep,
+		RequestID: "33333333-aaaa-bbbb-cccc-333333333333", SessionID: m.liveSessionID(), Source: "voice", Text: "voice note", Boundary: inputqueue.BoundaryStep,
 	}, m.liveSessionID())
 	if !res.OK {
 		t.Fatal(res)

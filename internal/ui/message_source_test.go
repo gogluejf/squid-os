@@ -19,7 +19,7 @@ func TestSourceHeaderBackgroundAndLayout(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.ANSI256)
 	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
 	for _, tc := range []struct{ source, icon string }{
-		{"", ""}, {"voice", "👄"}, {"squid-sponge", "👄"}, {"hex-sponge", "👄"}, {"keyboard", "✍️"}, {"cli", ">_"},
+		{"", ""}, {"voice", "👄"}, {"keyboard", "✍️"}, {"panel", "👆"}, {"cli", ">_"},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			msg := config.Message{Role: "user", CreatedAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), Text: "hello", InputTokens: 12, Params: map[string]string{"source": tc.source}}

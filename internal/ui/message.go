@@ -752,11 +752,9 @@ func sourceChip(msg config.Message) string {
 	switch src {
 	case "voice":
 		return "👄"
-	case "squid-sponge", "hex-sponge": // legacy pre-voice-core labels
-		return "👄"
 	case "keyboard":
 		return "✍️"
-	case "panel", "pane": // "pane" kept for pre-rename history
+	case "panel":
 		return "👆"
 	case "cli":
 		return ">_"

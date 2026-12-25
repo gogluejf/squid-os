@@ -1,6 +1,6 @@
 ---
 name: voice-stack
-description: Shows the health of the local squid-stack voice services (Hex STT, OpenCode correction, sponge, tray, TTS, voice-gateway) as a neat table via the check-status CLI. Use when asked about voice stack status, whether dictation/TTS is running, or to diagnose why capture isn't working.
+description: Shows the health of the local squid-stack voice services (Hex STT, OpenCode correction, sponge, tray, TTS, gateway) as a neat table via the check-status CLI. Use when asked about voice stack status, whether dictation/TTS is running, or to diagnose why capture isn't working.
 allowed-tools: bash read_file
 ---
 
@@ -44,7 +44,7 @@ opencode-serve           ✅ running enabled   1 day 8h ago     2332
 squid-sponge             ✅ running enabled   1 day 8h ago     2386498
 squid-tray               ✅ running enabled   1 day 8h ago     4769
 squid-tts                ✅ running enabled   1 day 8h ago     2338
-squid-voice-gateway      ✅ running enabled   1 day 8h ago     2339
+squid-gateway      ✅ running enabled   1 day 8h ago     2339
 ```
 
 All 7 running; hex is ⚠️ disabled at boot so it won't auto-start after reboot (say the word and I'll `systemctl --user enable hex`).

@@ -9,7 +9,7 @@
 
 set -u
 
-SERVICES=(hex hex-enter opencode-serve squid-sponge squid-tray squid-tts squid-voice-gateway)
+SERVICES=(hex hex-enter opencode-serve squid-sponge squid-tray squid-tts squid-gateway)
 
 if [[ $# -gt 0 ]]; then
   SERVICES=()

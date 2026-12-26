@@ -195,12 +195,15 @@ func inputList(o *inputOptions, io CommandIO) error {
 	return exitErr(exitCodeFor(r))
 }
 
-func inputSend(o *inputOptions, io CommandIO) error {
-	text, err := bufio.NewReader(io.In).ReadString('\n')
-	if err != nil && text == "" {
-		return fmt.Errorf("empty input on stdin")
+func inputSend(o *inputOptions, cio CommandIO) error {
+	// Read ALL of stdin, not just the first line: typed panel messages may
+	// span multiple lines (Enter = line feed in the composer). Only the
+	// single trailing newline is stripped — interior newlines are kept.
+	data, err := io.ReadAll(cio.In)
+	if err != nil {
+		return fmt.Errorf("read stdin: %w", err)
 	}
-	text = strings.TrimSuffix(text, "\n")
+	text := strings.TrimSuffix(string(data), "\n")
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("empty input on stdin")
 	}
@@ -220,7 +223,7 @@ func inputSend(o *inputOptions, io CommandIO) error {
 	if err != nil {
 		return err
 	}
-	printReply(io.Out, r)
+	printReply(cio.Out, r)
 	return exitErr(exitCodeFor(r))
 }
 

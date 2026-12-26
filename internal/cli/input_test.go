@@ -52,6 +52,28 @@ func TestInputSendEndToEndViaCLI(t *testing.T) {
 	}
 }
 
+func TestInputSendMultilinePreserved(t *testing.T) {
+	// Panel typed messages span lines (Enter = line feed); the whole stdin
+	// payload must reach the queue verbatim, minus one trailing newline.
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	srv, fc := newTestServer(t, "cli-multi", &fakeStore{})
+	defer srv.Close()
+
+	in := strings.NewReader("line one\nline two\nline three\n")
+	out := &strings.Builder{}
+	o := &inputOptions{When: "step", Source: "test"}
+	if err := inputSend(o, CommandIO{In: in, Out: out}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if got := len(fc.store); got != 1 {
+		t.Fatalf("coordinator store = %d entries, want 1", got)
+	}
+	if fc.store[0] != "line one\nline two\nline three" {
+		t.Fatalf("stored text = %q", fc.store[0])
+	}
+}
+
 func TestInputSendEmptyStdinRejected(t *testing.T) {
 	in := strings.NewReader("\n")
 	out := &strings.Builder{}

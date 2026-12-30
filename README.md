@@ -1,6 +1,8 @@
 # squid-os
 
-![Squid OS](website/assets/squid-logo-plum-small.png)
+<p align="center">
+  <img src="website/assets/squid-logo-plum-small.png" alt="Squid OS" width="320">
+</p>
 
 **One runtime. From your desktop to production.**
 

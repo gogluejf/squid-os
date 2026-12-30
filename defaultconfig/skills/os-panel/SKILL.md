@@ -8,7 +8,8 @@ allowed-tools: bash
 The Visual Panel is the user's eyes while the agent works, and a channel to *show* things. The agent pushes small JSON specs via the `squid-panel-show` CLI; the panel renders them live over a WebSocket.
 
 ## Variables
-- `<skill-folder>` — directory containing this SKILL.md
+- `squid-panel-show` — CLI on PATH (`~/.local/bin`), installed by squid-panel's `install.sh`
+- `<project-dir>` — the `project-dir` value from the environment `[Squid-OS]` section (settings `project_dir`, default `src` under `$HOME`)
 
 ## The purpose
 Two jobs:
@@ -30,19 +31,39 @@ Two jobs:
 
 ## How to push
 
+The `squid-panel-show` CLI must be on PATH (the squid-panel installer
+symlinks it into `~/.local/bin`). Check once, before the first push of a
+session:
+
 ```bash
-<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '<json>'
+command -v squid-panel-show >/dev/null 2>&1 || {
+  echo "squid-panel-show not found — clone https://github.com/gogluejf/squid-panel then run install.sh in it."
+}
+```
+
+If it is missing, STOP pushing and show the user these two lines on
+screen, then ask if they want the skill to install it:
+
+```bash
+git clone https://github.com/gogluejf/squid-panel <project-dir>/squid-panel
+bash <project-dir>/squid-panel/install.sh
+```
+
+Only run them if the user says yes. Do not clone or install on your own.
+
+```bash
+squid-panel-show '<json>'
 ```
 
 Every spec MUST include a short `label` (3-5 words) — shown in the panel's nav counter.
 
 ```bash
 # media / code / markdown — CLI builds the spec from the file
-<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show --file ~/path/to/image.png
-<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show --file ~/path/to/notes.md --format markdown
+squid-panel-show --file ~/path/to/image.png
+squid-panel-show --file ~/path/to/notes.md --format markdown
 
 # clear the panel between tasks
-<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show --flush
+squid-panel-show --flush
 ```
 
 The CLI validates the spec type and rejects invalid ones with a hint. Port 9377 (override `SQUID_VISUAL_PORT`/`--port`). The panel is a systemd service (squid-visual); if it is down, report once and move on — do not restart services.
@@ -58,9 +79,10 @@ Full props in `references/specs.md`. The common ones:
 - **chart** — trend/comparison: `data` = array of `{label?, value}` objects (industry convention — NOT bare numbers, NOT a parallel `labels` array) + `chartType: sparkline|bar`. See example below.
 - **timeline** — ordered events: `events[{time, label, state?}]`
 - **stats** — key figures: `stats[{label, value, trend?}]`
-- **flow** — diagram: `nodes[{id,label,state,color?}]` + `edges[{from,to,color?,label?}]` — `label` on an edge is optional short text drawn at the edge midpoint (e.g. "on success"). See example below.
+- **flow** — diagram: `nodes[{id,label,state,color?}]` + `edges[{from,to,color?}]` — TB only, plain arrows (no edge labels, no `direction`). See example below.
 - **question** — interactive question: `question` + `choices[{icon?,label,value?}]` — user taps an answer, it arrives in the chat via `squid-os input send`
 - **media** / **code** / **svg** / **html** — auto via `--file` (by extension: images→media, .svg→svg, .html→html, text→code)
+- **gallery** — a collection of media: `{"type":"gallery","label":"…","items":[{"path":…}]}`, responsive thumbnail grid (2 cols mobile, 4–5 desktop, basename labels only); click a thumbnail for a fullscreen zoom (plain player, no region drawing) with the only download button in the view. See `references/specs.md`.
 - **svg** / **html** — custom visuals (sanitized / sandboxed iframe)
 
 ## Visually clear (keep it glanceable)
@@ -77,7 +99,7 @@ Full props in `references/specs.md`. The common ones:
 - Honor the MANDATORY triggers above whenever the skill is loaded and the turn has real work.
 - Keep specs small; one focused visual per push.
 - Custom SVG/HTML is sanitized — do not bypass sanitization.
-- If the CLI reports the server is down, report once and move on; do not restart services.
+- If the CLI is not on PATH, show the two install lines and ask first (see How to push) — do not clone/install yourself. If the server is down, report once and move on; do not restart services.
 
 ## Output Format
 ```
@@ -88,26 +110,26 @@ no confirmation. If the CLI fails, report the error once and move on.
 ## Examples
 
 Input: a long build task starts (turn start)
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '{"type":"progress","label":"Build running","title":"Build","steps":[{"name":"compile","state":"active"},{"name":"test","state":"pending"},{"name":"deploy","state":"pending"}]}'`
+Output: bash: `squid-panel-show '{"type":"progress","label":"Build running","title":"Build","steps":[{"name":"compile","state":"active"},{"name":"test","state":"pending"},{"name":"deploy","state":"pending"}]}'`
 
 Input: mid-turn, tests finish
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '{"type":"progress","label":"Build running","title":"Build","steps":[{"name":"compile","state":"done"},{"name":"test","state":"done"},{"name":"deploy","state":"active"}]}'`
+Output: bash: `squid-panel-show '{"type":"progress","label":"Build running","title":"Build","steps":[{"name":"compile","state":"done"},{"name":"test","state":"done"},{"name":"deploy","state":"active"}]}'`
 
 Input: the build finishes (turn end)
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '{"type":"notification","label":"Build done","message":"Build passed — 3 files changed"}'`
+Output: bash: `squid-panel-show '{"type":"notification","label":"Build done","message":"Build passed — 3 files changed"}'`
 
 Input: a step fails, user must decide
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '{"type":"status","label":"Needs your call","rows":[{"icon":"❌","label":"Tests failed: auth spec","state":"error"},{"icon":"⏳","label":"Waiting: fix or skip?","state":"warn"}]}'`
+Output: bash: `squid-panel-show '{"type":"status","label":"Needs your call","rows":[{"icon":"❌","label":"Tests failed: auth spec","state":"error"},{"icon":"⏳","label":"Waiting: fix or skip?","state":"warn"}]}'`
 
 Input: user asks to see an image
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show --file ~/Downloads/ski-cat.png`
+Output: bash: `squid-panel-show --file ~/Downloads/ski-cat.png`
 
 Input: show a flow / process diagram
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '{"type":"flow","label":"Deploy flow","direction":"LR","nodes":[{"id":"build","label":"Build","state":"done"},{"id":"test","label":"Test","state":"active"},{"id":"deploy","label":"Deploy","state":"pending"}],"edges":[{"from":"build","to":"test","label":"on success"},{"from":"test","to":"deploy","label":"on success"}]}'`
-Flow rules: nodes need unique string `id`s; `edges` reference node ids by `from`/`to`. `label` on an edge is OPTIONAL — short text (≤28 chars) drawn at the edge midpoint, rotated along the edge. Omit it for a plain arrow. Do NOT put labels in a separate array; they live on the edge object.
+Output: bash: `squid-panel-show '{"type":"flow","label":"Deploy flow","nodes":[{"id":"build","label":"Build","state":"done"},{"id":"test","label":"Test","state":"active"},{"id":"deploy","label":"Deploy","state":"pending"}],"edges":[{"from":"build","to":"test"},{"from":"test","to":"deploy"}]}'`
+Flow rules: nodes need unique string `id`s; `edges` reference node ids by `from`/`to`. TB only — never pass `direction` or edge `label`. Plain arrows only.
 
 Input: show a comparison chart (bar or sparkline)
-Output: bash: `<skill-folder>/../../../../src/squid-panel/cli/squid-panel-show '{"type":"chart","label":"TTFT by model","chartType":"bar","data":[{"label":"qwen4 basalt","value":380},{"label":"qwen3.8 ninfer","value":982},{"label":"gpt-5.6-sol","value":4890}]}'`
+Output: bash: `squid-panel-show '{"type":"chart","label":"TTFT by model","chartType":"bar","data":[{"label":"qwen4 basalt","value":380},{"label":"qwen3.8 ninfer","value":982},{"label":"gpt-5.6-sol","value":4890}]}'`
 Chart rules: `data` is ALWAYS an array of `{"label": ..., "value": ...}` objects (the industry convention — ApexCharts/Chart.js/Highcharts). `value` must be a finite number (floats OK). `label` is optional per point. Do NOT send bare numbers `[380, 982]` and do NOT send a separate `labels` array — the CLI rejects both. Scale is automatic min→max of your data (no zero baseline).
 
 ## Resources

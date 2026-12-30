@@ -42,6 +42,15 @@ Every spec should include a short `label` (3-5 words) — it appears in the pane
 - `path` (string) — image (png/jpg/jpeg/gif/webp), audio (mp3/wav/ogg), or video (mp4/webm)
 - Unknown extension → fallback note
 
+## gallery
+```json
+{"type":"gallery","label":"Recent outputs","items":[{"path":"/assets/a.png"},{"path":"/assets/b.mp4"},{"path":"/assets/c.mp3","label":"rain.mp3"}]}
+```
+- `items` (array) — each `{"path": …}` (or a bare string shorthand). Images, video (poster) and audio (play tile) are thumbnails in a responsive grid (2 columns mobile, 4 desktop, 5 wide).
+- Cells show the **basename only**; no download button in the grid. Clicking a thumbnail opens a fullscreen zoom (plain player, no region drawing) showing the **full path**, with a Download button (same `.media-download` style as `media`), a grey ✕, and click-on-blurred-backdrop to close.
+- `label` on an item overrides the displayed basename in the grid only; the zoom view always shows the full `path`.
+- Unknown extensions render a `?` tile; invalid entries are skipped with a note.
+
 ## code
 ```json
 {"type":"code","content":"const x = 42;","language":"typescript"}
@@ -51,15 +60,12 @@ Every spec should include a short `label` (3-5 words) — it appears in the pane
 
 ## flow
 ```json
-{"type":"flow","label":"Deploy flow","direction":"LR","nodes":[{"id":"a","label":"Start","state":"done","color":"#21d3c2"},{"id":"b","label":"Work","state":"active"}],"edges":[{"from":"a","to":"b","label":"on success"},{"from":"b","to":"a","label":"retry","color":"#ff5c6c"}]}
+{"type":"flow","label":"Deploy flow","nodes":[{"id":"a","label":"Start","state":"done","color":"#21d3c2"},{"id":"b","label":"Work","state":"active"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"a","color":"#ff5c6c"}]}
 ```
 - `nodes` (array of `{id, label?, state?, color?}` — `id` required, unique),
-  `edges` (array of `{from, to, color?, label?}` — `from`/`to` must be node ids)
+  `edges` (array of `{from, to, color?}` — `from`/`to` must be node ids)
 - `state`: `pending` | `active` | `done` | `error`
-- `label` on an edge is **optional** — short text (≤28 chars) drawn at the
-  edge midpoint, rotated along the edge (never upside down). Omit for a
-  plain arrow. Labels live on the edge object, not a parallel array.
-- `direction`: `TB` (default) | `LR`
+- TB only: flows always render top-to-bottom. No `direction`, no edge labels — plain arrows only.
 - `color` (optional, nodes and edges): hex (`#rgb`, `#rrggbb`, ...) or CSS color name — overrides the theme accent. Invalid values fall back to the default.
 - Labels wrap onto up to 3 lines (word-based, max ~22 chars/line); the node box grows to fit.
 - **Cycles are supported**: an edge pointing back to an earlier node (e.g. retry loops) is drawn as a bowed curve sweeping around the boxes. Just add the backward edge — no special syntax.

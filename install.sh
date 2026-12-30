@@ -9,7 +9,7 @@
 #   2. PATH       — appends Go bin dirs to ~/.bashrc if not already there
 #   3. Config     — creates ${XDG_CONFIG_HOME:-~/.config}/squid-os/ dirs + defaults
 #   4. Modules    — runs `go mod tidy` in repo root if go.sum is missing
-#   5. Build      — compiles squid-os static binary into ./bin/squid-os
+#   5. Build      — compiles squid-os static binary into ./squid-os
 #
 # Flags:
 #   --clean    force-rebuild (re-fetch modules + recompile binary)
@@ -22,7 +22,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${SCRIPT_DIR}"
-BIN_DIR="${REPO_ROOT}/bin"
 
 GO_VERSION="1.26.3"
 GO_ARCHIVE="go${GO_VERSION}.linux-amd64.tar.gz"
@@ -33,8 +32,7 @@ else
 fi
 GO_BIN="${GO_SDK}/bin/go"
 BINARY="squid-os"
-BINARY_PATH="${BIN_DIR}/${BINARY}"
-LEGACY_BINARY="${REPO_ROOT}/${BINARY}"
+BINARY_PATH="${REPO_ROOT}/${BINARY}"
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/squid-os"
 
@@ -120,8 +118,7 @@ fi
 if [[ -f "${BINARY_PATH}" ]] && ! $CLEAN; then
     echo -e "  ${GREEN}✓${RESET}  ${BINARY_PATH} ${DIM}(already built — use --clean to rebuild)${RESET}"
 else
-    mkdir -p "${BIN_DIR}"
-    $CLEAN && rm -f "${BINARY_PATH}" "${LEGACY_BINARY}"
+    $CLEAN && rm -f "${BINARY_PATH}"
     echo -e "  ${CYAN}⚙${RESET}  Compiling ${BINARY_PATH}..."
     CGO_ENABLED=0 "${GO_BIN}" build -ldflags="-s -w" -o "${BINARY_PATH}" .
     echo -e "  ${GREEN}✓${RESET}  ${BINARY_PATH} ${DIM}($(du -h "${BINARY_PATH}" | cut -f1) static binary)${RESET}"
@@ -135,7 +132,7 @@ echo ""
 echo -e "  $("${BINARY_PATH}" --help 2>&1 | head -1)"
 echo ""
 echo -e "  ${GREEN}${BOLD}Done.${RESET} Run:"
-echo -e "    ${CYAN}./bin/${BINARY}${RESET}                                      ${DIM}# TUI${RESET}"
-echo -e "    ${CYAN}./bin/${BINARY} --headless --prompt \"hello\"${RESET}        ${DIM}# stdout${RESET}"
+echo -e "    ${CYAN}./${BINARY}${RESET}                                          ${DIM}# TUI${RESET}"
+echo -e "    ${CYAN}./${BINARY} --headless --prompt \"hello\"${RESET}          ${DIM}# stdout${RESET}"
 echo -e "    ${CYAN}rig chat${RESET}                                          ${DIM}# via rig CLI${RESET}"
 echo ""

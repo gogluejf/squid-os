@@ -1,5 +1,7 @@
 # squid-os
 
+![Squid OS](website/assets/squid-logo-plum-small.png)
+
 **One runtime. From your desktop to production.**
 
 Squid OS is an observable AI runtime that operates your actual OS — not a chatbox, not a wrapper. Every inference, every tool call, every token: visible and controllable. Local-first. Same binary, same behavior, whether you're on a workstation or a server.

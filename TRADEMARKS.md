@@ -2,7 +2,7 @@
 
 "Squid", "Squid OS" and the Squid OS logo are trademarks of Jean-Francois Rene.
 
-The source code in this repository is licensed under the MIT License. The MIT License does not grant permission to use the project name, logo, or branding for derivative works, products, or services without prior written permission.
+The source code in this repository is licensed under MITNC-1.1. MITNC-1.1 does not grant permission to use the project name, logo, or branding for derivative works, products, or services without prior written permission.
 
 You may use the Squid OS logo to refer to this project in good faith, but you may not use it to brand forked versions, commercial services, or redistributed products without written approval.
 

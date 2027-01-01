@@ -150,17 +150,18 @@ def main():
     ap.add_argument("--limit", type=int, default=6)
     a = ap.parse_args()
 
-    folders = []
+    # Any directory containing a chat.json — timestamped or human-named
+    # ("OS Panel and Comfy Gen Skill"). Sort by chat.json mtime, newest first:
+    # folder mtime only moves on entry create/delete/rename, chat.json is
+    # the authoritative last-activity signal.
     try:
-        for name in sorted(os.listdir(a.sessions_dir), reverse=True):
-            p = os.path.join(a.sessions_dir, name)
-            if not os.path.isdir(p):
-                continue
-            if not re.match(r'^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}', name):
-                continue
-            folders.append(name)
-            if len(folders) >= a.limit:
-                break
+        def chat_mtime(name):
+            p = os.path.join(a.sessions_dir, name, "chat.json")
+            return os.path.getmtime(p) if os.path.isfile(p) else 0.0
+        folders = [n for n in os.listdir(a.sessions_dir)
+                   if os.path.isdir(os.path.join(a.sessions_dir, n))
+                   and os.path.isfile(os.path.join(a.sessions_dir, n, "chat.json"))]
+        folders.sort(key=chat_mtime, reverse=True)
     except Exception as e:
         print(json.dumps({"error": f"cannot list sessions dir: {e}"}))
         sys.exit(1)
@@ -174,6 +175,8 @@ def main():
         s["commits_during_session"] = commits_in_window(
             a.working_dir, s["created"], s["updated"])
         sessions.append(s)
+        if len(sessions) >= a.limit:
+            break
 
     def key(s):
         # LAST MODIFIED, not created: a session touched 2h ago is "more previous"

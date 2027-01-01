@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"squid-os/internal/config"
@@ -38,12 +39,40 @@ func (v *VLLMProvider) SupportedAuth() []config.AuthMethod {
 func (v *VLLMProvider) StaticModels() []ModelEntry { return nil }
 func (v *VLLMProvider) DefaultBaseURL() string     { return "http://localhost:8000" }
 func (v *VLLMProvider) RequiresBaseURL() bool      { return true }
+
+// RequestProviderOptions sends both thinking knobs, always aligned.
+//
+// Different chat templates on this vLLM instance honour different ones:
+// Qwen 3.5/3.6, GLM, and Gemma gate thinking on `enable_thinking`, while
+// Muse Glimmer ignores it entirely and only reads `reasoning_effort`
+// (default `xhigh`, which made thinking effectively always-on). Qwen 3.8 reads
+// both, with `enable_thinking: false` winning. Extra kwargs are harmless —
+// vLLM passes unknown template kwargs through and each template ignores the
+// ones it doesn't use — so send both rather than matching per-model.
+//
+// Muse only: when thinking is off, also send a top-level
+// `thinking_token_budget` of 16 so vLLM force-closes the `to=self` channel
+// after a tiny plan instead of letting `reasoning_effort: "low"` ramble.
+// This is a top-level request field, not a template kwarg, and vLLM only
+// accepts it when the server was started with a matching `--reasoning-config`
+// (the Muse presets do; other models would HTTP 400), so it must stay
+// Muse-gated. 16, not 0: a hard cutoff at 0 can confuse the channel-scoped
+// template, a tiny budget keeps the switch in-distribution.
 func (v *VLLMProvider) RequestProviderOptions(model string, thinking bool) map[string]any {
-	return map[string]any{
+	effort := "low"
+	if thinking {
+		effort = "xhigh"
+	}
+	opts := map[string]any{
 		"chat_template_kwargs": map[string]any{
-			"enable_thinking": thinking,
+			"enable_thinking":  thinking,
+			"reasoning_effort": effort,
 		},
 	}
+	if !thinking && strings.Contains(strings.ToLower(model), "muse") {
+		opts["thinking_token_budget"] = 16
+	}
+	return opts
 }
 
 func (v *VLLMProvider) StartDeviceAuth() (string, string, error) {

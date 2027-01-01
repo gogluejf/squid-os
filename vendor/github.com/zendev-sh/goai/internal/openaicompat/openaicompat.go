@@ -303,6 +303,7 @@ type streamResponse struct {
 			Role             string          `json:"role,omitempty"`
 			Content          json.RawMessage `json:"content,omitempty"`
 			ReasoningContent string          `json:"reasoning_content,omitempty"`
+			Reasoning        string          `json:"reasoning,omitempty"`
 			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id,omitempty"`
@@ -442,9 +443,14 @@ func ParseStream(ctx context.Context, scanner *sse.Scanner, out chan<- provider.
 			}
 		}
 
-		// Reasoning content
-		if delta.ReasoningContent != "" {
-			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: delta.ReasoningContent}) {
+		// Reasoning content. vLLM 0.36 renamed `reasoning_content` to
+		// `reasoning`; accept both so old and new servers parse.
+		reasoningText := delta.Reasoning
+		if reasoningText == "" {
+			reasoningText = delta.ReasoningContent
+		}
+		if reasoningText != "" {
+			if !provider.TrySend(ctx, out, provider.StreamChunk{Type: provider.ChunkReasoning, Text: reasoningText}) {
 				return
 			}
 		}
@@ -632,6 +638,7 @@ type chatResponse struct {
 			Role             string          `json:"role"`
 			Content          json.RawMessage `json:"content"`
 			ReasoningContent string          `json:"reasoning_content,omitempty"`
+			Reasoning        string          `json:"reasoning,omitempty"`
 			ToolCalls        []struct {
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -683,7 +690,10 @@ func ParseResponse(body []byte) (*provider.GenerateResult, error) {
 	if len(resp.Choices) > 0 {
 		choice := resp.Choices[0]
 		result.Text = extractTextContent(choice.Message.Content)
-		result.Reasoning = choice.Message.ReasoningContent
+		result.Reasoning = choice.Message.Reasoning
+		if result.Reasoning == "" {
+			result.Reasoning = choice.Message.ReasoningContent
+		}
 		result.FinishReason = mapFinishReason(choice.FinishReason)
 
 		for _, tc := range choice.Message.ToolCalls {

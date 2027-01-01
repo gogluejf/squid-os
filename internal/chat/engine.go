@@ -244,7 +244,13 @@ func (e *Engine) runStream(ctx context.Context, ch chan<- StreamEvent, messages 
 				}
 
 			case goai_provider.ChunkReasoning:
-				// Native reasoning support from provider/GoAI.
+				// Native reasoning support from provider/GoAI. Some backends
+				// (notably Muse via vLLM) still emit reasoning deltas when
+				// thinking is off — drop them here so they never reach the
+				// transcript, metrics, or UI. The chunk is still logged above.
+				if !e.Thinking.Enabled {
+					continue
+				}
 				ch <- StreamEvent{Thinking: chunk.Text, InThinking: true}
 
 			case goai_provider.ChunkToolCallStreamStart:
